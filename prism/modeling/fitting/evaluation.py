@@ -193,7 +193,7 @@ class _CompositeEvaluation:
             indices = np.array([identities[id(getattr(component,n))] for n in component.param_names], dtype=int)
             node.indices = indices
             node.select = self._selector(indices)
-            node.component = component
+            node.component = component._prepare_grid(node.x) if hasattr(component, '_prepare_grid') else component
             return node
         if model.op == '|':
             response = model.right

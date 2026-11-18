@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from types import MappingProxyType
 
-_MULTIFIT_STAT_KEYS = ('cost', 'optimality', 'ndata', 'nparam', 'nfree', 'dof', 'status')
+_MULTIFIT_STAT_KEYS = ('stat', 'cost', 'optimality', 'ndata', 'nparam', 'nfree', 'dof', 'status')
 
 class MultiFitParameter:
     """
@@ -97,16 +97,17 @@ class _MultiFitComponentView:
         self._additive = additive
         self.name = name
 
-    def evaluate(self, x=None, axis=None):
+    def evaluate(self, x=None, axis=None, out=None):
         return self._parent._result._evaluate_component(
             self._key,
             x=x,
             axis=axis,
             additive=self._additive,
+            out=out,
         )
 
-    def __call__(self, x=None, axis=None):
-        return self.evaluate(x=x, axis=axis)
+    def __call__(self, x=None, axis=None, out=None):
+        return self.evaluate(x=x, axis=axis, out=out)
 
     def get_model(self, index):
         return self._parent._result.get_component_model(
@@ -247,6 +248,8 @@ class MultiFitResult:
         self._fit_indices = None if fit_indices is None else np.asarray(fit_indices)
         self._parameter_metadata = parameter_metadata or {}
         self.fit_info = {}
+        self.wcs = None
+        self.meta = {}
         self._comps = None
         self._addcomps = None
         self._template_components = {}
@@ -489,31 +492,11 @@ class MultiFitResult:
         model = self.get_model(index)
         return get_components(model, additive=additive)[component]
 
-    def _evaluate_component(self, component, x=None, axis=None, additive=False):
-        """Internal component-evaluation implementation shared by helpers."""
-        if self._template_model is None:
-            raise ValueError("Component evaluation requires a template model.")
+    def _evaluate_component(self, component, x=None, axis=None, additive=False, out=None):
+        """Evaluate a component using one detached parent and prepared expression."""
+        return self._evaluate(x, axis, out, component, additive)
 
-        eval_x = self._x if x is None else np.asarray(x)
-        if eval_x is None:
-            raise ValueError("Provide x= or construct with x= to enable component evaluation().")
-
-        out = np.full(self.shape + (len(eval_x),), np.nan, dtype=float)
-        for flat_index in range(self.n_spaxels):
-            if not np.all(np.isfinite(self._parameter_vector(flat_index))):
-                continue
-            spatial_index = np.unravel_index(flat_index, self.shape)
-            comp_model = self.get_component_model(flat_index, component, additive=additive)
-            out[spatial_index] = comp_model(eval_x)
-
-        target_axis = self.axis if axis is None else axis
-        if target_axis < 0:
-            target_axis += out.ndim
-        if target_axis != out.ndim - 1:
-            out = np.moveaxis(out, -1, target_axis)
-        return out
-
-    def evaluate_component(self, component, x=None, axis=None):
+    def evaluate_component(self, component, x=None, axis=None, out=None):
         """
         Evaluate one (non-additive) component across all spaxels.
 
@@ -525,11 +508,13 @@ class MultiFitResult:
             Coordinate grid. Uses the stored grid when omitted.
         axis : int, optional
             Desired output spectral-axis position (same semantics as ``evaluate()``).
+        out : numpy.ndarray or numpy.memmap, optional
+            Output destination, with the same contract as evaluate(out=...).
         """
         return self._evaluate_component(component, x=x, axis=axis,
-                                        additive=False)
+                                        additive=False, out=out)
 
-    def evaluate_addcomponent(self, component, x=None, axis=None):
+    def evaluate_addcomponent(self, component, x=None, axis=None, out=None):
         """
         Evaluate one additive component across all spaxels.
 
@@ -541,9 +526,11 @@ class MultiFitResult:
             Coordinate grid. Uses the stored grid when omitted.
         axis : int, optional
             Desired output spectral-axis position (same semantics as ``evaluate()``).
+        out : numpy.ndarray or numpy.memmap, optional
+            Output destination, with the same contract as evaluate(out=...).
         """
         return self._evaluate_component(component, x=x, axis=axis,
-                                        additive=True)
+                                        additive=True, out=out)
 
     def _component_flux(self, component, additive=False):
         """Return array-valued Metric for the flux of a component."""
@@ -619,44 +606,95 @@ class MultiFitResult:
     # Model evaluation
     # ------------------------------------------------------------------
 
-    def evaluate(self, x=None, axis=None) -> np.ndarray:
-        """
-        Evaluate all fitted models on ``x`` and return a shaped cube.
+    def _evaluate(self, x, axis, out, component=None, additive=False):
+        """Fill one output using a single work model; never copy per spaxel."""
+        import operator
+        from ...composition import Model
+        from ...models.components import get_components
+        from ..evaluation import _CompositeEvaluation
+        from ..utils import _get_tied_info, _apply_tied_fast
+
+        if self._template_model is None:
+            raise ValueError('Model evaluation requires a template model.')
+        x = self._x if x is None else np.asarray(x)
+        if x is None:
+            raise ValueError('Provide x= or construct with x= to enable evaluate().')
+        if np.ndim(x) != 1:
+            raise ValueError('Evaluation coordinates must be one-dimensional.')
+        ndim = len(self.shape)+1
+        axis = operator.index(self.axis if axis is None else axis)
+        if not -ndim <= axis < ndim:
+            raise ValueError('axis is outside the output dimensions.')
+        axis %= ndim
+        shape = list(self.shape)
+        shape.insert(axis, len(x))
+        if out is None:
+            # Pack each spectrum contiguously; axis movement is only a view.
+            out = np.moveaxis(np.empty(self.shape+(len(x),), dtype=float), -1, axis)
+        else:
+            if not isinstance(out, np.ndarray) or out.shape != tuple(shape):
+                raise ValueError(f'out must be an ndarray with shape {tuple(shape)}.')
+            if out.dtype.kind != 'f' or not out.flags.writeable:
+                raise ValueError('out must be a writable real floating-point array.')
+            arrays = [self._x, x, *self._params.values(), *self._errs.values()]
+            if self.has_cov:
+                arrays.append(self._cov)
+            if any(a is not None and np.may_share_memory(out, a) for a in arrays):
+                raise ValueError('out must not overlap result arrays or evaluation coordinates.')
+        # Move only a view. Indexing each spectrum avoids a reshape that could
+        # silently copy noncontiguous outputs or a disk-backed destination.
+        spectra = np.moveaxis(out, axis, -1)
+        model = self._template_model.copy()
+        target = model if component is None else get_components(model, additive=additive)[component]
+        evaluation = _CompositeEvaluation(target, x, ordinary=True) if isinstance(target, Model) else None
+        parent = getattr(model, '_evaluation_parent', model)
+        tied = _get_tied_info(parent)
+        parameter_maps = [self._params[name] for name in self.param_names]
+        for flat_index in range(self.n_spaxels):
+            index = np.unravel_index(flat_index, self.shape)
+            parameters = np.array([values[flat_index] for values in parameter_maps])
+            if not np.all(np.isfinite(parameters)):
+                spectra[index] = np.nan
+                continue
+            self._apply_parameter_metadata(model, flat_index)
+            model.parameters = parameters
+            if tied:
+                _apply_tied_fast(parent, tied, parent.parameters.copy())
+            spectra[index] = target(x) if evaluation is None else evaluation(target.parameters)
+        return out
+
+    def evaluate(self, x=None, axis=None, out=None) -> np.ndarray:
+        """Evaluate fitted models, reusing one prepared expression per call.
 
         Parameters
         ----------
         x : array_like, optional
-            Coordinate grid. Uses the stored grid when omitted.
+            Coordinates in the model's numeric units; defaults to the fit grid.
+            Operators fold on their native grids, then use their usual output
+            interpolation. Strict operators reject a different output grid.
         axis : int, optional
-            Desired position of the sample axis in the output.
-            Defaults to the original sample axis of the input data.
+            Output sample-axis position, defaulting to the original input axis.
+        out : numpy.ndarray or numpy.memmap, optional
+            Writable floating-point destination with the requested output shape.
+            Omit to allocate one float64 output. Supply a memmap to keep the
+            output on disk; no files are created implicitly. The caller chooses
+            its precision, path and lifetime. Noncontiguous buffers are supported.
 
         Returns
         -------
-        cube : ndarray, shape ``spatial_shape + (len(x),)`` (before axis move)
+        numpy.ndarray
+            Predictions, with NaN for targets without finite fitted parameters.
+            With out supplied, returns that same object. Optimizer success alone
+            does not determine availability of a finite fitted model. No input
+            data mask is reapplied to predictions. The saved template and maps
+            remain unchanged; intermediate work is limited to one spectrum and
+            model, independent of the number of targets.
         """
-        if self._template_model is None:
-            raise ValueError("Model evaluation requires a template model.")
-        eval_x = self._x if x is None else np.asarray(x)
-        if eval_x is None:
-            raise ValueError("Provide x= or construct with x= to enable evaluate().")
+        return self._evaluate(x, axis, out)
 
-        out = np.full(self.shape + (len(eval_x),), np.nan, dtype=float)
-        for flat_index in range(self.n_spaxels):
-            if not np.all(np.isfinite(self._parameter_vector(flat_index))):
-                continue
-            out[np.unravel_index(flat_index, self.shape)] = self.get_model(flat_index)(eval_x)
-
-        target_axis = self.axis if axis is None else axis
-        if target_axis < 0:
-            target_axis += out.ndim
-        if target_axis != out.ndim - 1:
-            out = np.moveaxis(out, -1, target_axis)
-        return out
-
-    def __call__(self, x=None, axis=None):
-        """Alias for ``evaluate()``."""
-        return self.evaluate(x=x, axis=axis)
+    def __call__(self, x=None, axis=None, out=None):
+        """Alias for evaluate(), including an optional output destination."""
+        return self.evaluate(x=x, axis=axis, out=out)
 
     # ------------------------------------------------------------------
     # Update (called per-spaxel during fitting)
@@ -800,7 +838,7 @@ class MultiFitResult:
     # ------------------------------------------------------------------
 
     def to_fits(self, filename, wcs=None, overwrite=False,
-                parfilter=None, std=True, model=True, **custom_exts):
+                parfilter=None, std=True, model=True, covariance=False, **custom_exts):
         """
         Save the fit result to a multi-extension FITS file.
 
@@ -821,6 +859,9 @@ class MultiFitResult:
         model : bool
             Serialize the template model as a ``MODEL_DEF`` YAML extension
             (required for ``load_model()``).
+        covariance : bool, optional
+            Store the free-parameter covariance block for each target. Default
+            False; unavailable covariances are never inferred from std maps.
         **custom_exts
             Any additional user arrays to store as extra extensions, e.g.
             ``CHISQ=chi2_map, DOF=dof_map``.
@@ -828,8 +869,20 @@ class MultiFitResult:
         from ...io import multifit_to_fits
         multifit_to_fits(
             self, filename, wcs=wcs, overwrite=overwrite,
-            parfilter=parfilter, std=std, model=model, **custom_exts
+            parfilter=parfilter, std=std, model=model, covariance=covariance, **custom_exts
         )
+
+    @classmethod
+    def load(cls, filename, *, components=None):
+        """Restore a complete batch result, including maps, grid and diagnostics.
+
+        Custom function definitions are passed through components, as for
+        FitResult.load(). Fixed-operator resources must accompany the session.
+        Covariance is restored only if explicitly saved; maps-only exports
+        cannot reconstruct a result and should be read with load_params().
+        """
+        from .storage import _load_batch
+        return _load_batch(filename, components=components)
 
     #: Alias for :meth:`to_fits`.
     save = to_fits

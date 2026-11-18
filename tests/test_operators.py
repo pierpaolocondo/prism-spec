@@ -48,18 +48,13 @@ def _assert_no_tied_warning(records):
 
 
 
-def test_fixed_template_and_bspline_support_quantity_fitting():
-    x = np.linspace(1.0, 10.0, 128) * u.AA
-    template = FixedTemplate(x.value, 1.0 + 0.1 * np.sin(x.value))
-    truth = template * PowerLaw1D(amplitude=2.0 * u.Jy, x_0=5.0 * u.AA, alpha=0.0)
-    fitted_template = TRFLSQFitter()(template * PowerLaw1D(amplitude=1.7 * u.Jy, x_0=5.0 * u.AA, alpha=0.0), x, truth(x))
-    assert fitted_template.right.amplitude.unit == u.Jy
-    assert fitted_template.right.x_0.unit == u.AA
-
-    x2 = np.linspace(0.0, 10.0, 128) * u.AA
-    truth_spline = BSpline(np.linspace(0.0, 10.0, 8), degree=3, c0=1.0 * u.Jy, c1=1.2 * u.Jy, c2=0.8 * u.Jy, c3=1.1 * u.Jy)
-    fitted_spline = TRFLSQFitter()(BSpline(np.linspace(0.0, 10.0, 8), degree=3, c0=0.9 * u.Jy, c1=1.0 * u.Jy, c2=0.9 * u.Jy, c3=1.0 * u.Jy), x2, truth_spline(x2))
-    assert fitted_spline.c0.unit == u.Jy
+def test_native_empirical_models_use_explicit_numeric_units():
+    x = np.linspace(0., 10., 128) * u.AA
+    knots = [0.]*4+[10.]*4
+    truth = BSpline(knots, c0=1., c1=1.2, c2=.8, c3=1.1)
+    template = FixedTemplate(x.value, 1.+.1*np.sin(x.value))
+    result = TRF()(BSpline(knots)*template, x.value, (truth*template)(x.value))
+    np.testing.assert_allclose(result.model(x.value), (truth*template)(x.value), atol=1e-7)
 
 
 def test_cutoff_powerlaw_supports_quantity_evaluation_and_fitting():

@@ -289,76 +289,18 @@ def model_to_fits(model, filename: str, overwrite: bool = False,
 # MultiFitResult  to_fits / save
 # ---------------------------------------------------------------------------
 
-def multifit_to_fits(result, filename: str, wcs=None, overwrite: bool = False,
-                     parfilter=None, std: bool = False, model: bool = True,
-                     cd_matrix: bool = False, operator_file=None, **custom_exts):
+def multifit_to_fits(result, filename: str, wcs=None, overwrite=False,
+                     parfilter=None, std=True, model=True, cd_matrix=False,
+                     operator_file=None, covariance=False, **custom_exts):
+    """Save batch maps and one common model; use MultiFitResult.load to restore.
+
+    Covariance is optional. Set model=False or filter parameters for a maps-only
+    export, readable through load_params but not as a complete result.
     """
-    Save a ``MultiFitResult`` to a multi-extension FITS file.
-
-    Parameters
-    ----------
-    result : MultiFitResult
-    filename : str
-    wcs : astropy.wcs.WCS, optional
-        Spatial WCS for cube results loaded into each ImageHDU header.
-    overwrite : bool
-    parfilter : list of str, optional
-        Export only these parameters. Omitting parameters raises a warning
-        because the saved file will not fully reconstruct the model.
-    std : bool
-        Also export parameter standard-deviation maps as ``<PARNAME>_ERR``.
-    model : bool
-        Serialize the template model into a ``MODEL_DEF`` extension.
-    cd_matrix : bool
-        If True, convert WCS PC matrix + CDELT to the legacy CD matrix format.
-    operator_file : str or pathlib.Path, optional
-        External fixed-operator FITS file; relative paths resolve beside the
-        session. Requires exactly one operator. By default, direct matrices use
-        content-named resources and registered responses retain verified recipes.
-    **custom_exts
-        Arbitrary extra extensions, e.g. ``CHISQ=chi2_array, DOF=dof_array``.
-        Each value must be array-like and broadcastable to result.shape.
-    """
-    from .fitting.multifit import MultiFitResult  # avoid circular at module level
-
-    param_names = list(result.param_names)
-
-    if parfilter is not None:
-        missing = [p for p in parfilter if p not in param_names]
-        if missing:
-            raise KeyError(f"parfilter contains unknown parameters: {missing}")
-        excluded = [p for p in param_names if p not in parfilter]
-        if excluded:
-            warnings.warn(
-                f"Parameters {excluded} are excluded. The saved file cannot be "
-                "used to fully reconstruct the template model via load_model().",
-                UserWarning, stacklevel=2
-            )
-        param_names = [p for p in param_names if p in parfilter]
-
-    hdus = [_primary_hdu()]
-
-    for pname in param_names:
-        val  = result._param_array(pname)
-        unit = result.get_unit(pname)
-        hdus.append(_image_hdu(_ext_name(pname), val, unit, wcs=wcs, cd_matrix=cd_matrix))
-        if std:
-            err = result._std_array(pname)
-            hdus.append(_image_hdu(_ext_name(pname) + EXT_ERR_SUFFIX, err, unit, wcs=wcs, cd_matrix=cd_matrix))
-
-    for ext_name, data in custom_exts.items():
-        arr = np.asarray(data)
-        if arr.ndim == 0:
-            arr = arr.reshape((1,))
-        hdus.append(_image_hdu(ext_name.upper(), arr, wcs=wcs, cd_matrix=cd_matrix))
-
-    resources = _operator_files(result._template_model, filename, operator_file) if model else {}
-    if model:
-        yaml_str = _serialize_model(result._template_model, resources)
-        if yaml_str is not None:
-            hdus.append(_model_hdu(yaml_str))
-
-    _write_session(hdus, filename, resources, overwrite)
+    from .fitting.multifit.storage import _save_batch
+    return _save_batch(result,filename,wcs=wcs,overwrite=overwrite,parfilter=parfilter,
+                       std=std,model=model,cd_matrix=cd_matrix,operator_file=operator_file,
+                       covariance=covariance,**custom_exts)
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +362,11 @@ def load_params(filename: str) -> dict:
 
         if hdul[0].header.get('FORMAT') == 'PRISMFIT':
             raise ValueError('This older FitResult lacks a parameter table; load it with FitResult.load(...).')
+
+        if hdul[0].header.get('FORMAT') == 'PRISMBATCH':
+            import json
+            state=json.loads(str(hdul['BATCH_INFO'].data['JSON'][0]))
+            return {p['name']:np.array(hdul[p['value']].data,copy=True) for p in state['parameters']}
 
         skip = {'PRIMARY', EXT_MODEL}
         for hdu in hdul:

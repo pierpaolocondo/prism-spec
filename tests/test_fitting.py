@@ -223,8 +223,8 @@ def test_separable_trf_matches_exact_linear_solution_for_empirical_compound():
     separable = experimental.SeparableTRF()
     fitted_sep = separable(init.copy(), x, y, yerr=yerr, inplace=False)
 
-    plain = astropy_fitting.TRFLSQFitter()
-    fitted_plain = plain(init.copy(), x, y, yerr=yerr, inplace=False)
+    plain = TRF()
+    fitted_plain = plain(init.copy(), x, y, yerr=yerr, inplace=False).model
 
     # Use the linear estimator, not iterative stopping, as the coefficient reference.
     basis_model = init.copy()

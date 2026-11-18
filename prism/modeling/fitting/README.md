@@ -415,6 +415,83 @@ free fit. Recompute covariance propagation or bootstrap summaries for the new
 solution. Copy-based fitting leaves the original model and its estimates intact;
 reconstructing a cube result likewise replaces template uncertainties.
 
+## Save and reload independent cube fits
+
+```python
+result.meta.update(unit=str(cube.unit), zunit=str(cube.zunit), frame="observed")
+result.save("fit-maps.fits", wcs=cube.wcs, overwrite=True)
+restored = MultiFitResult.load("fit-maps.fits")
+restored.params[name].value        # parameter map
+restored[cube_j, cube_i].model     # one fitted model
+values = restored(cube.z, axis=0)  # all predictions, no new fitting
+```
+
+One common model definition contains the component setup, links and response.
+Parameter and standard-deviation maps remain numeric FITS images with full names;
+an explicit inventory separates parameters from diagnostics. The native spectral
+grid, sample-axis position, spatial shape, mapped bounds, success flags, objective
+statistics, messages, WCS and portable `meta` are restored. Repeated diagnostic
+messages are stored once with an integer code map. No observed data cube or
+model-evaluation cube is stored implicitly. `FixedTemplate` samples and B-spline
+knots/degree have reconstruction recipes, without pickled Python code.
+
+`covariance=True` explicitly stores per-target covariance in free-parameter order;
+by default it is omitted to avoid quadratic storage. Fixed/linked rows are rebuilt
+as unavailable entries, not independent estimates. Marginal std maps do not
+reconstruct correlations. Covariance loading still follows the existing expanded
+in-memory batch representation; include it only when needed.
+
+`load_params(filename)` is the lighter route for reading only parameter maps,
+suitable for `multifit(initpars=...)`. It also reads scalar parameters from a saved
+`FitResult`, without restoring the model. `MultiFitResult.load()` instead restores
+the complete batch result. `model=False` or a partial `parfilter` produces an
+explicit maps-only export, which `load_params` can read but `MultiFitResult.load`
+rejects. Custom functions are supplied through `components=...`, as in
+`FitResult.load`; opaque Python callable links require explicit reconstruction
+and cannot be saved as complete batch sessions.
+
+Fixed matrices use the existing verified operator sidecars; registered instrument
+recipes retain their reconstruction metadata. Keep any referenced sidecars with
+the session. Loading verifies FITS checksums, the array inventory and dimensions,
+and parameter/free-parameter ordering. Predictions can be saved separately by
+constructing a Cube with the appropriate unit, mask and WCS. Keep the spectral
+grid intact when relying on its original linear WCS.
+
+## Evaluate batch models without repeating preparation
+
+`result.evaluate(x=None, axis=None, out=None)` and `result(x, out=...)` evaluate
+all targets. The model and native expression are prepared once per call; parameter
+maps supply each spectrum without making another model or operator-matrix copy.
+The same route serves `result.comps[name](x, out=...)` and additive components.
+Links and parameter-dependent operators remain live; the result is not mutated.
+Targets without finite fitted parameter vectors produce NaN. Finite models remain
+available even when optimizer termination reported failure: inspect success and
+fit diagnostics separately. Predictions do not automatically apply the input mask.
+
+Fixed responses fold on their native grids, then interpolate according to the
+operator's existing contract. The complete expression determines which components
+are folded: an observed empirical template outside a response is not convolved
+again. Strict operators reject different output grids.
+
+Without `out`, one float64 output is allocated with each spectrum contiguous;
+axis movement returns a view. To reuse RAM, supply an existing writable floating
+array of the required shape. A memmap can keep the output on disk explicitly:
+
+```python
+# For a cube fitted with wavelength axis 0:
+values = np.memmap("model-cube.dat", mode="w+", dtype="float64",
+                   shape=(len(x), *result.shape), order="F")
+result.evaluate(x, axis=0, out=values)
+values.flush()
+```
+
+`out` selects the destination and precision; the returned object is the same
+buffer. Noncontiguous destinations are supported, without a hidden full-cube
+copy. A disk-backed output still uses OS cache and per-spectrum working memory;
+it does not impose a process RAM ceiling. The caller owns the file's lifetime.
+Constructing a Cube or converting precision afterwards may allocate another array;
+this option controls model evaluation, not every later serialization step.
+
 ## Declarative parameter links
 
 Prism line models accept arithmetic links before or after model composition:

@@ -75,22 +75,6 @@ def _restore_param(model, name, state):
             except (TypeError, ValueError):
                 pass
 
-def _continuum_representer(dumper, obj):
-    state = {pn: _param_state(getattr(obj, pn), dumper) for pn in obj.param_names}
-    if obj.name:
-        state['_name'] = obj.name
-    return dumper.represent_mapping(f'!prism.{obj.__class__.__name__}', state)
-
-def _continuum_constructor(loader, node, cls):
-    mapping = loader.construct_mapping(node, deep=True)
-    mdl_name = mapping.pop('_name', None)
-    obj = cls(name=mdl_name)
-    for pn, state in mapping.items():
-        if hasattr(obj, pn):
-            _restore_param(obj, pn, state)
-    return obj
-
-
 # ---------------------------------------------------------------------------
 # Generic Astropy Fittable1DModel  (fallback for unregistered models)
 # ---------------------------------------------------------------------------
@@ -131,6 +115,42 @@ def _astropy_model_constructor(loader, node):
         if hasattr(obj, pn):
             _restore_param(obj, pn, state)
     return obj
+
+
+def _builtin_representer(dumper, obj):
+    from .empirical import _Template, _Spline
+    state = dict(name=obj.name, parameters={
+        name: _param_state(getattr(obj, name), dumper) for name in obj.param_names})
+    if isinstance(obj, _Template):
+        state.update(kind='template', x=obj._x, y=obj._y,
+                     interp_kind=obj._interp_kind, fill_value=obj._fill_value,
+                     bounds_error=obj._bounds_error)
+    elif isinstance(obj, _Spline):
+        state.update(kind='spline', knots=obj._knots, degree=obj._degree)
+    else:
+        state.update(kind='balmer_flambda')
+    return dumper.represent_mapping('!prism.NativeBuiltin', state)
+
+
+def _builtin_constructor(loader, node):
+    from .empirical import FixedTemplate, BSpline
+    from .continuum import BalmerContinuum
+    state = loader.construct_mapping(node, deep=True)
+    if state['kind'] == 'template':
+        model = FixedTemplate(state['x'], state['y'], interp_kind=state['interp_kind'],
+                              fill_value=state['fill_value'], bounds_error=state['bounds_error'],
+                              name=state['name'])
+    elif state['kind'] == 'spline':
+        model = BSpline(state['knots'], degree=state['degree'], name=state['name'])
+    elif state['kind'] == 'balmer_flambda':
+        model = BalmerContinuum(name=state['name'])
+    else:
+        raise ValueError('Unknown native built-in model recipe.')
+    if set(model.param_names) != set(state['parameters']):
+        raise ValueError('Saved parameters do not match the built-in model setup.')
+    for name, value in state['parameters'].items():
+        _restore_param(model.component, name, value)
+    return model.component
 
 
 # ---------------------------------------------------------------------------
@@ -354,17 +374,13 @@ def _linear_operator_pipe_constructor(loader, node):
 
 def register():
     """Register all prism models with the Astropy YAML loader/dumper."""
-    from .continuum import BalmerContinuum
-
-    continuum_models = [BalmerContinuum]
-
-    for cls in continuum_models:
-        tag = f'!prism.{cls.__name__}'
-        AstropyDumper.add_representer(cls, _continuum_representer)
-        AstropyLoader.add_constructor(
-            tag, lambda loader, node, cls=cls: _continuum_constructor(loader, node, cls)
-        )
-
+    from .continuum import BalmerContinuum, _Balmer
+    from .empirical import FixedTemplate, BSpline, _Template, _Spline
+    for cls in (FixedTemplate, BSpline, BalmerContinuum):
+        AstropyDumper.add_representer(cls, _native_representer)
+    for cls in (_Template, _Spline, _Balmer):
+        AstropyDumper.add_representer(cls, _builtin_representer)
+    AstropyLoader.add_constructor('!prism.NativeBuiltin', _builtin_constructor)
     from ..composition import Model
     from ..component import Component, _Function
     AstropyDumper.add_representer(Model, _native_representer)

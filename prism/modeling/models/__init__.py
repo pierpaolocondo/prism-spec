@@ -1,13 +1,12 @@
 """
-prism.modeling.models — Astropy-compliant spectral and spatial models.
+prism.modeling.models — native spectral components and Astropy spatial models.
 
 Continuum models
 ----------------
 ``BalmerContinuum``
-    Blackbody-based Balmer pseudo-continuum below the Balmer edge (3646 Å).
+    Native F_lambda bound-free continuum below 3646 Å, normalized at its edge.
 
-For standard power-law continua, use Astropy's built-in models from
-``astropy.modeling.powerlaws``.
+Standard Astropy power laws enter Prism explicitly through ``Model.from_astropy``.
 
 Empirical models
 ----------------
@@ -15,7 +14,7 @@ Empirical models
     Interpolation-based model with no free parameters (amplitude fixed by
     the input table).
 ``BSpline``
-    Dynamic B-spline where the coefficients are exposed as fit parameters.
+    Native B-spline with scalar coefficients and a prepared sparse basis.
 
 Spatial models
 --------------

@@ -103,11 +103,13 @@ def _session_dumper(resources):
 def _validate_definitions(associations):
     from ..component import _Function
     from ..models.serialization import _profile_recipe
+    from ..models.empirical import _Template, _Spline
+    from ..models.continuum import _Balmer
     definitions = {}
     for source, data in associations.values():
         for owner in (source, data.response):
             for leaf in getattr(owner, '_components', ()):
-                if not isinstance(leaf, _Function):
+                if not isinstance(leaf, _Function) or isinstance(leaf, (_Template, _Spline, _Balmer)):
                     continue
                 function = getattr(leaf, '_profile', getattr(leaf, '_function', None))
                 derivative = leaf._derivative

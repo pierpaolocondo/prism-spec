@@ -1,86 +1,93 @@
-"""prism.modeling.models.continuum — custom continuum models."""
+"""Native Balmer bound-free continuum in rest-frame wavelength density F_lambda."""
 import numpy as np
-from astropy.modeling import Fittable1DModel, Parameter
-from astropy.modeling.physical_models import BlackBody
-from astropy import units as u
+from ..component import Component, _Function
+from ..composition import Model
+
+__all__ = ['BalmerContinuum', 'BALMER_EDGE']
+BALMER_EDGE = 3646.0  # Rest-frame Angstrom.
+_HC_OVER_K = 1.4387768775039338e8  # h*c/k_B in Angstrom K (SI definitions).
 
 
-BALMER_EDGE = 3646.0 * u.AA
+class _Balmer(_Function):
+    def __init__(self, amplitude, temperature, tau, name):
+        self._init_parameters(dict(amplitude=amplitude, temperature=temperature, tau=tau), name)
+        self.amplitude.bounds = (0., None)
+        self.temperature.bounds = (5000., 50000.)
+        self.tau.bounds = (0., None)
+        self._derivative = self._jacobian
+        self.fit_deriv = self._jacobian
+
+    @staticmethod
+    def _shape(x, temperature, tau):
+        if hasattr(x, 'unit'):
+            raise TypeError('Use numeric rest-frame wavelengths in Angstrom.')
+        x = np.asarray(x, dtype=float)
+        if not np.isfinite(x).all() or np.any(x <= 0):
+            raise ValueError('Wavelengths must be finite and positive.')
+        if not np.isfinite(temperature) or temperature <= 0 or not np.isfinite(tau) or tau < 0:
+            raise ValueError('temperature must be positive and tau nonnegative.')
+        active = x <= BALMER_EDGE
+        wavelength = x[active]
+        ratio = wavelength/BALMER_EDGE
+        exponent = _HC_OVER_K/(wavelength*temperature)
+        edge_exponent = _HC_OVER_K/(BALMER_EDGE*temperature)
+        # B_lambda ∝ lambda^-5 / (exp(hc/lambda kT)-1).
+        # Evaluate the ratio in log space, including the Wien tail safely.
+        log_denominator = exponent+np.log(-np.expm1(-exponent))
+        log_edge = edge_exponent+np.log(-np.expm1(-edge_exponent))
+        planck = np.exp(-5*np.log(ratio)+log_edge-log_denominator)
+        optical_scale = ratio**3
+        if tau == 0:
+            optical = optical_scale  # Continuous optically thin normalized limit.
+        else:
+            optical = -np.expm1(-tau*optical_scale)/(-np.expm1(-tau))
+        return active, planck, optical, optical_scale, exponent, edge_exponent
+
+    def evaluate(self, x, amplitude, temperature, tau):
+        active, planck, optical, _, _, _ = self._shape(x, temperature, tau)
+        values = np.zeros(np.shape(x))
+        values[active] = amplitude*planck*optical
+        return values
+
+    def _jacobian(self, x, amplitude, temperature, tau):
+        active, planck, optical, scale, exponent, edge = self._shape(x, temperature, tau)
+        shape = planck*optical
+        dlog_planck = (exponent/(-np.expm1(-exponent))-edge/(-np.expm1(-edge)))/temperature
+        if tau < 1e-4:
+            # Derivative of the thin-limit expansion; avoids subtracting 1/tau terms.
+            doptical = scale*((1-scale)/2+tau*(2*scale**2-3*scale+1)/6)
+        else:
+            denominator = -np.expm1(-tau)
+            doptical = (scale*np.exp(-tau*scale)-optical*np.exp(-tau))/denominator
+        derivative = np.zeros((3, len(x)))
+        derivative[:, active] = np.array([shape, amplitude*shape*dlog_planck, amplitude*planck*doptical])
+        return derivative
 
 
-class BalmerContinuum(Fittable1DModel):
-    """
-    Balmer continuum emission model.
-    
-    Models the pseudo-continuum emission from higher-order Balmer lines
-    using a blackbody spectrum with optical depth effects.
-    
+class BalmerContinuum(Component):
+    """Balmer bound-free F_lambda, normalized to its blue-side edge value.
+
     Parameters
     ----------
-    amplitude : float or `~astropy.units.Quantity`
-        Continuum amplitude below the Balmer edge.
-    temperature : float
-        Temperature in Kelvin.
-    tau : float
-        Optical depth parameter.
-    
+    amplitude : float, optional
+        F_lambda at 3646 Angstrom from the blue side, in the chosen density units.
+    temperature : float, optional
+        Electron temperature in Kelvin, default 10000; default fit bounds 5000–50000.
+    tau : float, optional
+        Nonnegative edge optical depth, default 1. Zero uses the normalized thin limit.
+    name : str, optional
+        Component label, default 'balmer_continuum'.
+
     Notes
     -----
-    The model is only evaluated for wavelengths below the Balmer edge (3646 Å).
+    Numeric x is rest-frame wavelength in Angstrom. The spectrum is zero above
+    the edge. Its shape is B_lambda(T)*(1-exp(-tau*(lambda/3646)^3)), normalized
+    at the edge. High-order Balmer lines are separate components. This is an
+    intentional change from the previous B_nu shape and normalization.
     """
-    amplitude = Parameter(default=1.0, bounds=(0, None))
-    temperature = Parameter(default=10000.0, unit=u.K, bounds=(5000, 50000))
-    tau = Parameter(default=1.0, bounds=(0.01, 2))
+    def __init__(self, amplitude=1., temperature=10000., tau=1., name='balmer_continuum'):
+        leaf = _Balmer(amplitude, temperature, tau, name)
+        leaf._model_class = type(self)
+        Model.__init__(self, component=leaf)
 
-    input_units_allow_dimensionless = {'x': True}
-
-    def __init__(self, *args, **kwargs):
-        param_names = list(type(self).param_names)
-        coerced_args = list(args)
-        for index, value in enumerate(coerced_args[:len(param_names)]):
-            coerced_args[index] = type(self)._coerce_init_parameter(param_names[index], value)
-        coerced_kwargs = {
-            key: type(self)._coerce_init_parameter(key, value) if key in param_names else value
-            for key, value in kwargs.items()
-        }
-        super().__init__(*coerced_args, **coerced_kwargs)
-
-    @classmethod
-    def _coerce_init_parameter(cls, name, value):
-        param = getattr(cls, name, None)
-        unit = getattr(param, 'unit', None)
-        if unit is None or isinstance(value, (u.Quantity, Parameter)):
-            return value
-        return value * unit
-
-    @staticmethod
-    def _wavelength_quantity(x):
-        if isinstance(x, u.Quantity):
-            return x.to(u.AA)
-        return np.asarray(x, dtype=float) * u.AA
-
-    @property
-    def input_units(self):
-        return {self.inputs[0]: u.AA}
-    
-    @staticmethod
-    def evaluate(x, amplitude, temperature, tau):
-        x_q = BalmerContinuum._wavelength_quantity(x)
-        temperature_q = temperature if isinstance(temperature, u.Quantity) else temperature * u.K
-        bbflux = BlackBody(temperature=temperature_q)
-        bb_shape = (bbflux(x_q) / bbflux(BALMER_EDGE)).to_value(u.dimensionless_unscaled)
-        tau_lambda = tau * (x_q / BALMER_EDGE).to_value(u.dimensionless_unscaled) ** 3
-        result = amplitude * bb_shape * (1.0 - np.exp(-tau_lambda))
-        mask = np.asarray(x_q <= BALMER_EDGE)
-
-        if isinstance(result, u.Quantity):
-            values = np.where(mask, result.to_value(result.unit), 0.0)
-            return values * result.unit
-
-        return np.where(mask, result, 0.0)
-
-    def _parameter_units_for_data_units(self, inputs_unit, outputs_unit):
-        return {
-            'amplitude': outputs_unit[self.outputs[0]],
-            'temperature': u.K,
-        }
+# TODO: Support frequency coordinates with a consistent F_nu normalization.
