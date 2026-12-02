@@ -79,6 +79,11 @@ class FittingWithOutlierRemoval(_SingleFitMixin, MultiFitMixin, Fitter):
             worker_fitter._fitter = copy.copy(self._fitter)
         return worker_fitter
 
+    def _validate_fit_constraints(self, model, **kwargs):
+        validate = getattr(self._fitter, '_validate_fit_constraints',
+                           super()._validate_fit_constraints)
+        validate(model, **kwargs)
+
     def _fit_single(self, model, x, y=None, z=None, weights=None, **kwargs):
         yerr = kwargs.pop('yerr', None)
         model, x, y, yerr, weights, mask = _resolve_fit_inputs(

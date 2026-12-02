@@ -149,59 +149,69 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
                            statistic, weights_1d, mask_1d, skip_invalid, initpars_1d, bounds_1d,
                            kwargs):
         """Fit one independent target in either the parent or a worker process."""
-        try:
-            local_model = model.copy()
-            self._apply_scalar_multifit_overrides(local_model, initpars=initpars_1d, bounds=bounds_1d)
-            # Let the single-spectrum fitter prepare data exactly once. Keep
-            # coordinates intact for responses and profile-wide transforms.
-            fit = getattr(self, '_fit_single', self)
-            fitted = fit(
-                model=local_model, x=x, y=y_1d, yerr=yerr_1d,
-                statistic=statistic, weights=weights_1d, mask=mask_1d,
-                inplace=True, **kwargs
-            )
-            return (idx, fitted.parameters, self.stdevs,
-                    self._multifit_entry_from_fit_info(), self.covariance)
-        except Exception as e:
-            empty = isinstance(e, ValueError) and str(e) == 'No valid spectral samples remain after masking.'
-            if empty and not skip_invalid:
-                raise
-            if getattr(self, 'verbose', False):
-                print(f"Worker {idx} failed: {e}")
-            message = 'skipped: no valid spectral samples' if empty else str(e)
-            payload = _nan_multifit_payload(model, message)
-            return (idx, payload[0], payload[1], payload[2], payload[3])
+        with self._multifit_target_context(idx):
+            self.fit_info = {}
+            try:
+                local_model = model.copy()
+                self._apply_scalar_multifit_overrides(local_model, initpars=initpars_1d, bounds=bounds_1d)
+                # Let the single-spectrum fitter prepare data exactly once. Keep
+                # coordinates intact for responses and profile-wide transforms.
+                fit = getattr(self, '_fit_single', self)
+                fitted = fit(
+                    model=local_model, x=x, y=y_1d, yerr=yerr_1d,
+                    statistic=statistic, weights=weights_1d, mask=mask_1d,
+                    inplace=True, **kwargs
+                )
+                return (idx, fitted.parameters, self.stdevs,
+                        self._multifit_entry_from_fit_info(), self.covariance)
+            except Exception as e:
+                empty = isinstance(e, ValueError) and str(e) == 'No valid spectral samples remain after masking.'
+                if empty and not skip_invalid:
+                    raise
+                if getattr(self, 'verbose', False):
+                    print(f"Worker {idx} failed: {e}")
+                message = 'skipped: no valid spectral samples' if empty else str(e)
+                payload = _nan_multifit_payload(model, message)
+                if 'restarts' in self.fit_info:
+                    payload[2]['restarts'] = self.fit_info['restarts']
+                    payload[2]['nfev'] = self.fit_info.get('nfev')
+                return (idx, payload[0], payload[1], payload[2], payload[3])
 
     def _fit_dataset_direct(self, label, model, data, initpars, bounds, *,
                             statistic, skip_invalid, kwargs):
         """Fit one independent Dataset, retaining its observed/source separation."""
-        source, response = copy.deepcopy((model, data.response))
-        local = copy.copy(data)
-        local.response = response
-        self._apply_scalar_multifit_overrides(source, initpars, bounds)
-        try:
-            result = self(source, local, statistic=statistic, inplace=True, **kwargs)
-        except Exception as error:
-            empty = isinstance(error, ValueError) and str(error) == 'No valid spectral samples remain after masking.'
-            if empty and not skip_invalid:
-                raise
-            # A missing fit is a diagnostic snapshot, not a model at its initial
-            # values presented as fitted. Preserve the recipe for an explicit retry.
+        with self._multifit_target_context(label):
+            self.fit_info = {}
             source, response = copy.deepcopy((model, data.response))
             local = copy.copy(data)
             local.response = response
             self._apply_scalar_multifit_overrides(source, initpars, bounds)
-            _clear_model_estimates(source)
-            if local.response is not None:
-                _clear_model_estimates(local.response)
-            graph = local._observed_model(source)
-            parameters = _ParameterMap(graph)
-            info = dict(success=False, nfev=0, message=str(error),
-                        statistic=statistic, stat=np.nan, ndata=np.nan,
-                        nfree=len(parameters.free), dof=np.nan)
-            result = FitResult({'data': (source, local)}, graph, info,
-                {'data': {'stat': np.nan, 'ndata': np.nan}}, _single=True, _failed=True)
-        return label, result
+            try:
+                result = self(source, local, statistic=statistic, inplace=True, **kwargs)
+            except Exception as error:
+                empty = isinstance(error, ValueError) and str(error) == 'No valid spectral samples remain after masking.'
+                if empty and not skip_invalid:
+                    raise
+                # A missing fit is a diagnostic snapshot, not a model at its initial
+                # values presented as fitted. Preserve the recipe for an explicit retry.
+                source, response = copy.deepcopy((model, data.response))
+                local = copy.copy(data)
+                local.response = response
+                self._apply_scalar_multifit_overrides(source, initpars, bounds)
+                _clear_model_estimates(source)
+                if local.response is not None:
+                    _clear_model_estimates(local.response)
+                graph = local._observed_model(source)
+                parameters = _ParameterMap(graph)
+                info = dict(success=False, nfev=0, message=str(error),
+                            statistic=statistic, stat=np.nan, ndata=np.nan,
+                            nfree=len(parameters.free), dof=np.nan)
+                if 'restarts' in self.fit_info:
+                    info['restarts'] = self.fit_info['restarts']
+                    info['nfev'] = self.fit_info.get('nfev')
+                result = FitResult({'data': (source, local)}, graph, info,
+                    {'data': {'stat': np.nan, 'ndata': np.nan}}, _single=True, _failed=True)
+            return label, result
 
     @contextmanager
     def _multifit_workers(self, nproc, *, statistic, skip_invalid, kwargs, **state):
@@ -281,6 +291,22 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
             result=results)
         return results
 
+    def _set_multifit_target(self, target):
+        """Give nested fitters the same stable independent-target identity."""
+        self._multifit_target = target
+        inner = getattr(self, '_fitter', None)
+        if isinstance(inner, MultiFitMixin):
+            inner._set_multifit_target(target)
+
+    @contextmanager
+    def _multifit_target_context(self, target):
+        previous = getattr(self, '_multifit_target', None)
+        self._set_multifit_target(target)
+        try:
+            yield
+        finally:
+            self._set_multifit_target(previous)
+
     def _multifit_spawn_fitter(self):
         """Build a lightweight fitter clone for spawn workers."""
         worker_fitter = copy.copy(self)
@@ -311,6 +337,9 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
         }
         for name in _MULTIFIT_STAT_KEYS:
             summary[name] = result.get_stat(name)
+        restarts = result._restart_info()
+        if restarts is not None:
+            summary['restarts'] = restarts
         result.fit_info = summary
         self.fit_info = summary
 
@@ -322,6 +351,8 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
         }
         for name in _MULTIFIT_STAT_KEYS:
             entry[name] = self.fit_info.get(name, np.nan)
+        if 'restarts' in self.fit_info:
+            entry['restarts'] = self.fit_info['restarts']
         return entry
 
     # ------------------------------------------------------------------

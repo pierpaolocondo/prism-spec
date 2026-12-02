@@ -86,6 +86,12 @@ def _save_batch(result, filename, wcs=None, overwrite=False, parfilter=None,
         block=result._cov if np.array_equal(free,np.arange(len(result.param_names))) else result._cov[:,free[:,None],free]
         manifest['covariance']=array('PARAM_COV',block.reshape(result.shape+(len(free),len(free))))
         manifest['fit_indices']=free.tolist()
+    if result._restart_history is not None:
+        manifest['restarts'] = {
+            name: dict(hdu=array('RESTART_'+name, values.reshape(result.shape+(values.shape[-1],))),
+                       boolean=values.dtype.kind == 'b')
+            for name, values in result._restart_history.items()
+        }
     for name,value in custom_exts.items():array(name,value)
     resources=_operator_files(result._template_model,filename,operator_file) if model else {}
     if model:
@@ -153,10 +159,21 @@ def _load_batch(filename,components=None):
         if result.has_cov:
             block=array(state['covariance'],shape+(len(free),len(free))).reshape(-1,len(free),len(free))
             result._cov[:,free[:,None],free]=block
+        if state.get('restarts') is not None:
+            result._restart_history = {}
+            for name, item in state['restarts'].items():
+                values = array(item['hdu'])
+                if values.ndim != len(shape)+1 or values.shape[:-1] != shape:
+                    raise ValueError('Stored restart history disagrees with the target dimensions.')
+                values = values.astype(bool if item['boolean'] else float)
+                result._restart_history[name] = values.reshape(result.n_spaxels, values.shape[-1])
         result.meta=state.get('meta',{})
         result.fit_info=state['fit_info']
         result.fit_info.update(result=result,nfev=result.nfev,messages=result.messages,param_cov=result.covariance,
                                **{name:result.get_stat(name) for name in _MULTIFIT_STAT_KEYS})
+        restarts = result._restart_info()
+        if restarts is not None:
+            result.fit_info['restarts'] = restarts
         header=hdus[0].header.copy()
         header.remove('NAXIS',ignore_missing=True)
         result.wcs=WCS(header) if 'CTYPE1' in header else None

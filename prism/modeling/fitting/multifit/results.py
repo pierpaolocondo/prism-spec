@@ -248,6 +248,7 @@ class MultiFitResult:
         self._fit_indices = None if fit_indices is None else np.asarray(fit_indices)
         self._parameter_metadata = parameter_metadata or {}
         self.fit_info = {}
+        self._restart_history = None
         self.wcs = None
         self.meta = {}
         self._comps = None
@@ -462,6 +463,21 @@ class MultiFitResult:
             info[name] = self._stats[name][flat_index]
         cov = self.covariance
         info['param_cov'] = None if cov is None else cov[spatial_index]
+        restarts = self._restart_info(flat_index)
+        if restarts is not None:
+            info['restarts'] = restarts
+        return info
+
+    def _restart_info(self, index=None):
+        """Expose optional numerical restart records with target-local views."""
+        if self._restart_history is None:
+            return None
+        info = {}
+        for name, values in self._restart_history.items():
+            view = values.reshape(self.shape + (values.shape[-1],)) if index is None else values[index]
+            view = view.view()
+            view.setflags(write=False)
+            info[name] = view
         return info
 
     def _get_template_components(self, additive=False):
@@ -712,6 +728,18 @@ class MultiFitResult:
             else:
                 for free_idx, sigma in zip(self._fit_indices, stdevs):
                     self._errs[self.param_names[int(free_idx)]][idx] = sigma
+
+        history = fit_info.get('restarts')
+        if history is not None:
+            if self._restart_history is None:
+                self._restart_history = {
+                    name: np.full((self.n_spaxels, len(values)),
+                                  False if values.dtype.kind == 'b' else np.nan,
+                                  dtype=values.dtype)
+                    for name, values in history.items()
+                }
+            for name, values in history.items():
+                self._restart_history[name][idx] = values
 
         self._success[idx]  = bool(fit_info.get('success', False))
         nfev = fit_info.get('nfev', np.nan)

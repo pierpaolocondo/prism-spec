@@ -103,6 +103,105 @@ it can return a masked array or a boolean rejection mask (True means rejected).
 Clipping is not silently changed to clipping error-normalized residuals. Inner
 fit exceptions propagate, rather than returning an unexplained `None` result.
 
+## Controlled fit restarts
+
+`FittingWithRestarts` runs the configured backend from the original start and
+`nrestart` additional starts. It accepts the ordinary single-fit, `jointfit`,
+and `multifit` entry points. Returned results use the same model, parameter,
+uncertainty, and persistence interfaces as the backend.
+
+```python
+from astropy.modeling.models import Linear1D
+from prism.modeling.fitting import TRF, FittingWithRestarts
+
+model = Linear1D(slope=0.5, intercept=0.2)
+fitter = FittingWithRestarts(
+    TRF(x_scale="jac"),
+    perturb={"slope": 2.0, "intercept": 1.0},
+    nrestart=4,
+    center="initial",
+    seed=42,
+    history=False,
+)
+result = fitter(model, x, y, yerr=error)
+# batch = fitter.multifit(model, x, cube, nproc=4)
+```
+
+Each dictionary value is a **full uniform interval width**, in the parameter's
+numeric units. For a reference value of 3 and width 2, sampling spans [2, 4].
+Intervals are intersected with effective bounds before sampling, including
+bounds induced by supported links. Omitted parameters retain their reference
+values and remain free during optimization. Fixed and linked targets cannot
+be specified. Single-fit vector parameters accept broadcastable widths.
+Existing unambiguous model aliases are accepted. When a Dataset supplies a
+separate response, use the complete observed model's parameter names (e.g.
+`intercept_0`). Callback reference keys also use these complete free names.
+Batch initialization and bounds retain their ordinary per-target semantics.
+
+The default `center="initial"` retains the starting values supplied for that
+spectrum. `center="best"` updates the reference to the best converged attempt;
+before convergence it uses the initial values. Custom `perturb(center, rng)`
+functions return partial mappings of **absolute** starting values and can use
+the reference, independent intervals, or user-provided covariance sampling.
+
+```python
+def starts(center, rng):
+    return {
+        "slope": center["slope"] + rng.uniform(-1, 1),
+        "intercept": rng.uniform(0, 10),
+    }
+
+fitter = FittingWithRestarts(TRF(), perturb=starts, seed=42)
+```
+
+The callback receives read-only free-parameter values and a NumPy Generator.
+Its returned values are checked against the effective bounds. The wrapper
+does not require a previous FitResult. Reusing a best fit uses the existing
+model or `initpars` interfaces.
+
+The backend's minimum finite **cost** selects among converged attempts.
+If all completed attempts are incomplete, their best finite result retains
+`success=False`. If every attempt fails numerically or is nonfinite, fitting
+raises and multifit follows its existing failure policy. Exact cost ties
+retain the earlier attempt. Numerical failures permit further starts; invalid
+perturbations and unsupported solver keywords are reported as errors.
+The backend evaluation budget applies to each attempt. The standard `nfev`
+counts all reported evaluations; an unreported attempt makes the total unknown.
+
+Parameter estimates, errors, covariance, and winning diagnostics are restored
+together. Only current and winning parameter states are retained. Prepared
+model/operator data are reused within each spectrum's optimization sequence.
+`seed` produces target-specific streams stable across process counts and task
+scheduling. Named Dataset streams are stable when labels are reordered.
+The single-fit stream matches the first regular-array target.
+
+Set `history=True` to retain optional numerical arrays under
+`result.fit_info["restarts"]`. Fields are `cost`, `stat`, `success`, `nfev`,
+`selected`, and `improvement`. Index zero is the original attempt. `selected`
+marks replacement of the incumbent, including convergence taking precedence
+over an incomplete solution. `improvement` is the previous incumbent's cost
+minus the current attempt's cost; it can be negative. It is NaN before the first
+finite incumbent. Batch arrays have shape `(*target_shape, nrestart + 1)`;
+single-target views expose only their own row. Histories survive FITS save/load.
+With `history=False`, no history arrays or extra diagnostic keys are retained.
+
+Outlier rejection composes with restarts as the inner fitter.
+
+```python
+from prism.modeling.fitting import FittingWithOutlierRemoval
+
+fitter = FittingWithOutlierRemoval(
+    FittingWithRestarts(TRF(), perturb={"slope": 2.0}, seed=42),
+    niter=3,
+)
+```
+
+Every restart then sees the same data and weights within each clipping
+iteration. Placing outlier removal inside the restart wrapper would require
+a common scoring policy for fits with different masks and is unsupported.
+Restart dispersion describes optimization stability. Resampling tools remain
+responsible for uncertainty estimates based on simulated observations.
+
 ## Algorithm and diagnostic scope
 
 For ordinary squared loss, the numerical fitters report `stat = sum(residual**2)`
