@@ -37,11 +37,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/pier-astro/prism-spec"
+Homepage = "https://github.com/pierpaolocondo/prism-spec"
 # Documentation = "https://prism-spec.readthedocs.io"
-Repository = "https://github.com/pier-astro/prism-spec.git"
-Issues = "https://github.com/pier-astro/prism-spec/issues"
-Changelog = "https://github.com/pier-astro/prism-spec/releases"
+Repository = "https://github.com/pierpaolocondo/prism-spec.git"
+Issues = "https://github.com/pierpaolocondo/prism-spec/issues"
+Changelog = "https://github.com/pierpaolocondo/prism-spec/releases"
 
 [project.optional-dependencies]
 dev = [

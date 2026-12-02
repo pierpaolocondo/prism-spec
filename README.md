@@ -34,7 +34,7 @@ parameter maps without writing a separate fitting loop for every spatial pixel.
 Prism requires **Python 3.11 or newer**. To install from this repository:
 
 ```bash
-git clone https://github.com/pier-astro/prism-spec.git
+git clone https://github.com/pierpaolocondo/prism-spec.git
 cd prism-spec
 python -m pip install .
 ```
@@ -43,13 +43,14 @@ For an editable installation, use `python -m pip install -e .` instead.
 While the distribution is called `prism-spec`, the Python import name is `prism` for simplicity.
 Dependencies are installed automatically and listed in [pyproject.toml](pyproject.toml).
 
-Prism is under active development, feel free to [report issues](https://github.com/pier-astro/prism-spec/issues) or
-[submit pull requests](https://github.com/pier-astro/prism-spec/pulls).
+Prism is under active development, feel free to [report issues](https://github.com/pierpaolocondo/prism-spec/issues) or
+[submit pull requests](https://github.com/pierpaolocondo/prism-spec/pulls).
 
 
 About the minimization algorithms, the default SciPy trust-region fitter (`TRF`) works out of the box. Install
 [Sherpa](https://sherpa.readthedocs.io/) separately to use its optional robust optimizers.
-See the [fitting guide](prism/modeling/fitting/README.md)
+For Astropy fitting workflows, Prism provides the `TRFLSQFitter` adapter in
+`prism.modeling.interop.astropy`. See the [fitting guide](prism/modeling/fitting/README.md)
 for more details on supported workflows and uncertainty conventions.
 
 ## Highlights
@@ -166,6 +167,7 @@ uncertainty = line.sample(n_samples=200, method="covariance", random_state=41)
 uncertainty.to_frame(metrics=["flux", "fwhm", "moment1"])
 ```
 
+The `measure_line` function also accepts a line selection for direct measurement.
 Selections measure intrinsic profiles, before instrumental responses. You can
 combine kinematic components, measure equivalent widths against a selected
 continuum, and propagate correlated parameter uncertainties. Covariance sampling
@@ -241,4 +243,4 @@ These are planned directions; stay tuned!
 ## License
 
 Prism is distributed under [GPLv3](LICENSE).
-Found a bug or have an idea? Open an [issue](https://github.com/pier-astro/prism-spec/issues).
+Found a bug or have an idea? Open an [issue](https://github.com/pierpaolocondo/prism-spec/issues).
