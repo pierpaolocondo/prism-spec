@@ -1,6 +1,8 @@
-![Prism header](docs/logo/header.png)
+![Prism header](docs/logo/header.svg)
 
 # prism
+
+[![Paper](https://img.shields.io/badge/DOI-A%26A%20715%2C%20A240%20%282026%29-blue)](https://doi.org/10.1051/0004-6361/202660868)
 
 Getting a useful fit takes more than picking an optimizer. You need a model
 that describes your problem, parameters that behave sensibly, and data and
@@ -29,6 +31,11 @@ Numerical efficiency is a design priority, from model evaluation to parallel
 fitting of many spectra. Batch tools help handle larger datasets and recover
 parameter maps without writing a separate fitting loop for every spatial pixel.
 
+Built on over two years of research and development, Prism brings together
+scientific flexibility, computational efficiency, and ease of use. Already
+used in [published research](https://doi.org/10.1051/0004-6361/202660868),
+it continues to evolve with new capabilities and workflows.
+
 ## Installation
 
 Prism requires **Python 3.11 or newer**. To install from this repository:
@@ -45,7 +52,6 @@ Dependencies are installed automatically and listed in [pyproject.toml](pyprojec
 
 Prism is under active development, feel free to [report issues](https://github.com/pierpaolocondo/prism-spec/issues) or
 [submit pull requests](https://github.com/pierpaolocondo/prism-spec/pulls).
-
 
 About the minimization algorithms, the default SciPy trust-region fitter (`TRF`) works out of the box. Install
 [Sherpa](https://sherpa.readthedocs.io/) separately to use its optional robust optimizers.
@@ -105,10 +111,12 @@ transitions = {
     "position": [4958.9, 5006.8] * u.AA,
     "weight": [1.0 / 2.98, 1.0],
 }
+
 narrow = GaussianLines(transitions, flux=3.0, fwhm=250.0, name="narrow")
 continuum = Model.from_astropy(
     PowerLaw1D(amplitude=1.0, x_0=5000.0, alpha=1.0, fixed={"x_0": True})
 )
+
 model = continuum + narrow
 ```
 
@@ -120,6 +128,7 @@ lists. Explore [Line Components](examples/Line%20Components.ipynb) to build
 richer line models, define your own profiles, and measure individual transitions.
 
 ### Keep the source and instrument separate
+
 An observed spectrum is the source seen through an instrument. Finite spectral
 resolution broadens features and blends nearby lines, so fitting the intrinsic
 profile directly can confuse instrumental broadening with source physics.
@@ -135,6 +144,7 @@ response = SpectralResponse(
     instrument=InstrumentResponse.from_fixed_fwhm(wave, 2.0),
     wave=wave,
 )
+
 observed_model = model | response
 ```
 
@@ -239,6 +249,43 @@ On the horizon:
 - Support for X-ray astronomical datasets.
 
 These are planned directions; stay tuned!
+
+## Citation
+
+Prism is presented and used in:
+
+**Condò et al. (2026)** — *Super-Eddington accretion and early-stage feedback in Ton S180*, Astronomy & Astrophysics, 715, A240.
+
+[Paper](https://doi.org/10.1051/0004-6361/202660868) ·
+[arXiv](https://arxiv.org/abs/2609.04317) ·
+[ADS](https://scixplorer.org/abs/2026A&A...715A.240C)
+
+**If you use Prism to produce scientific results, please cite this work.**
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@ARTICLE{2026A&A...715A.240C,
+       author = {{Cond{\`o}}, Pierpaolo and {Venturi}, Giacomo and {Parlanti}, Eleonora and {Berton}, Marco and {Congiu}, Enrico and {Tortosa}, Alessia and {Carniani}, Stefano and {Tombesi}, Francesco and {Zana}, Tommaso and {Ricci}, Claudio and et al.},
+        title = "{Super-Eddington accretion and early-stage feedback in Ton S180}",
+      journal = {\aap},
+     keywords = {galaxies: active, galaxies: evolution, galaxies: individual: Ton S180, galaxies: individual: HE0054-2239, galaxies: kinematics and dynamics, quasars: supermassive black holes, Astrophysics of Galaxies, High Energy Astrophysical Phenomena},
+         year = 2026,
+        month = nov,
+       volume = {715},
+          eid = {A240},
+        pages = {A240},
+          doi = {10.1051/0004-6361/202660868},
+archivePrefix = {arXiv},
+       eprint = {2609.04317},
+ primaryClass = {astro-ph.GA},
+       adsurl = {https://scixplorer.org/abs/2026A&A...715A.240C},
+      adsnote = {Provided by the SAO/NASA Astrophysics Data System}
+}
+```
+
+</details>
 
 ## License
 
