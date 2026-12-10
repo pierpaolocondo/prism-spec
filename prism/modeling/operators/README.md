@@ -1,198 +1,185 @@
 # Spectral operators and instrumental responses
 
-A fixed instrumental response is a linear operator:
+An operator transforms a whole model spectrum: `source | operator` evaluates
+the source, then applies the operator. Operators are linear in the source
+values and may depend non-linearly on their own parameters. Every operator
+implements one action, `apply(values, *parameters)`, on values of shape
+`(n_in,)` or `(n_in, k)`, so model spectra and source Jacobian columns pass
+through the same call:
 
 ```text
-observed = matrix @ intrinsic
-observed_jacobian = matrix @ intrinsic_jacobian
+observed = R @ intrinsic
+observed_jacobian = R @ intrinsic_jacobian
 ```
 
-Rows index output samples; columns index input samples. Jacobian columns use
-sample-major layout when applying the operator. Dense and sparse matrices share
-the same application routine, preserving Quantity units. Custom operators may
-still depend on parameters: their matrix must be evaluated with those parameters.
+Each operator chooses the grid on which its source is evaluated for the
+requested output coordinates. Nested operators keep their own grids, and
+factors before and after an operator are never reordered.
 
-## Native expression nodes
+| Operator | Parameters | Use |
+| --- | --- | --- |
+| `Response` | none | Fixed matrix from a model grid to a data grid: instrumental line-spread functions, pixel integration, any fixed linear map. |
+| `Convolution` | kernel parameters | Convolution with a parameterized kernel in x or ln x. |
 
-Use `source | operator` to apply an operator to a native model expression. Each application evaluates its source on the operator's
-input grid, applies it, then samples its output on the requested coordinates.
-Nested operators retain their own grids. Multiplicative factors before and after
-an operator describe different expressions and are never reordered.
+Kinematic operators (`LOSVD`, `Shift`, `Redshift`) share this contract and
+live in `prism.modeling.astro`.
 
-- A fixed `LinearOperatorModel` or `SpectralResponse` prepares its matrix and
-  interpolation once per fit. It applies the matrix to the source Jacobian in
-  one block. Fixed operators use the existing sparse FITS session resources.
-- A custom `LinearOperatorModel.get_matrix(x, *parameters)` is evaluated on
-  every call. Parameterized operators use a numerical Jacobian of the complete
-  expression, including changes in both source and matrix.
-- There is no native function-backed interface for arbitrary whole-profile
-  transformations yet. Matrix operators are linear in the incoming values, even
-  when their matrices depend on coordinates or fitted parameters.
-- For interoperability, a general grid-preserving profile transform can be adapted from an Astropy
-  model with `evaluate(x, flux, *parameters)`, then applied with `|`. It receives
-  the whole upstream profile. Such a transform need not be linear; its parameter
-  derivatives alone do not describe its response to the input flux. The complete
-  expression therefore uses a numerical Jacobian. Custom transforms require a
-  reconstruction rule to save a session.
+A general grid-preserving, possibly non-linear profile transform can be adapted
+from an Astropy model with `evaluate(x, flux, *parameters)` and applied with `|`.
+It receives the whole upstream profile; the expression then uses a numerical
+Jacobian, and saving it requires a reconstruction rule.
 
-Processing an upstream profile differs from multiplying it by a function of
-coordinates. Neither operation requires a convolution interpretation.
-It does not add OGIP response handling, bin integration of the source model or
-a general custom-transform serialization protocol.
+## Response
 
-## Responsibilities
-
-- `InstrumentResponse` builds, loads, crops and saves a numerical response. It is
-  directly callable on a spectrum or on Jacobian columns, without a model wrapper.
-- `LinearOperatorModel` exposes a matrix operation to native expressions and the Astropy adapter.
-- `SpectralResponse` is the wavelength-aware adapter: it adds the native response
-  grid, sampling and archive recipe. Its `response_matrix`/`matrix` and
-  `wavelength_grid`/`x` names refer to the same underlying objects.
+A `Response` is a fixed sparse matrix `R` with shape `(len(xout), len(x))`.
+Rows index the data grid `xout`, columns the model grid `x`; `xout` defaults to
+`x` for a square matrix. The matrix acts on sampled densities: no normalization
+is applied, and flux leaving the band is lost. Grids are numeric, in the unit of
+the model coordinate.
 
 ```python
-response = InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.5)
-blurred = response(intrinsic_flux)
-
-rsp = SpectralResponse(instrument=response, wave=wave)
-model = source | rsp
+rsp = Response(matrix, x, xout=None)                      # explicit matrix
+rsp = Response.gaussian(x, fwhm, xout=None)               # Gaussian LSF
+rsp = Response.from_instrument('MUSE-WFM', x, redshift=z) # registered calibration
+rsp = Response.from_fits(filename, x=None, redshift=0.)   # saved response or calibration
+rsp.save(filename)
+model = source | rsp            # or Dataset(x, y, response=rsp)
+blurred = rsp(values)           # direct action on values sampled on rsp.x
 ```
 
-The built-in SciPy and Sherpa fitters prepare fixed generic operators and spectral
-responses outside repeated evaluations. The same numerical operation is reused
-by the Astropy adapter; analytic Jacobians are transformed in one matrix operation.
-Custom and parameter-dependent operators retain their existing evaluation hooks.
+In a fit the matrix is prepared once and applied to the spectrum and to all
+Jacobian columns in one sparse product. When the prediction is requested on a
+grid other than `xout`, for example for a plot or a masked subset, it is
+linearly interpolated from `xout`, and is zero outside it. This is point
+sampling, not integration over new bins; the interpolation is folded into the
+prepared matrix.
 
-## Coordinates, masks and boundaries
+### Gaussian line-spread function
 
-A spectral response evaluates the source on its native grid, applies the matrix,
-then samples the result onto requested coordinates. Flexible sampling is linear
-point interpolation, with zero outside the native range; it is not a flux-conserving
-rebinning operation. `flexible=False` rejects a different evaluation grid.
-
-Select or mask observed samples after convolution. Cropping away source columns
-can remove flux that should contribute to retained output samples. In particular,
-`crop()` is a matrix-domain restriction, not a general observation-mask operation.
-A larger native model grid can retain contributions around a fitting window.
-
-For a redshifted source expressed in rest-frame coordinates, `z` maps the input
-grid to observer wavelengths when selecting the archived instrumental matrix.
-
-## Gaussian redistribution and bin widths
-
-Gaussian builders now integrate the LSF into destination bins. Bin edges are
-midpoints between native centers, with half-step extensions at the endpoints.
-For input bin j and output bin i:
+`Response.gaussian` spreads each model sample into a Gaussian of the given FWHM,
+centred on it, and integrates it over the data bins:
 
 ```text
-P[i,j] = integral of the Gaussian centered at input j over output bin i
-matrix[i,j] = P[i,j] * input_width[j] / output_width[i]
+P[i,j]      = Gaussian of width sigma(x_j), centred on x_j, integrated over data bin i
+R[i,j]      = P[i,j] * width_x[j] / width_xout[i]
+sigma       = FWHM / (2 sqrt(2 ln 2))
 ```
 
-The Gaussian width is defined at the input wavelength. This applies equally to
-constant and variable resolving power and nonuniform native grids. The weighted
-column sum equals input bin width times the retained probability; flux outside
-the supplied response band is not moved back inside. Gaussian construction visits
-only bins within eight sigma (omitted probability below 1.3e-15).
+Bin edges are midpoints between centres, extended half a step at each end.
+`fwhm` is in units of `x`, evaluated at the model samples: a number, an array
+matching `x`, or a function of `x` (`lambda w: w/R` for a resolving power R).
+Each column then sums, weighted by bin widths, to the probability retained in
+the band. Only bins within eight sigma are visited (omitted mass below 1.3e-15).
 
-Source models are sampled at native centers, so the input integral uses a midpoint
-approximation. Narrow features require sufficient native sampling, verified by
-convergence; these routines are not exact integrators of arbitrary model functions.
-Flexible evaluation remains point interpolation, not flux-conserving rebinning of
-arbitrary observed bins. Bin integration and observation masking are distinct.
+With `xout` coarser than `x`, the model is evaluated on the fine grid and
+integrated over the data pixels. Model samples are point values, so the error
+of this integration falls as the square of the fine step; the tests check it
+against an analytic convolution averaged over pixels. With `xout = x` the
+model is sampled at the pixel centres, adequate when features are well
+resolved by the pixels.
 
-## Fitting windows and migration
+### Calibrations, frames and windows
 
-With `SpectralResponse(instrument=..., wave=...)`, the default flexible path keeps
-the available neighboring source bins needed by the requested output window and
-its interpolation brackets. It folds on that native grid before sampling the data.
-The matrix and fixed sampling weights are prepared once per fit. Each evaluation
-uses a sparse multiplication for the spectrum or all Jacobian columns, followed
-by the prepared point interpolation. Precomposing these operations has not been
-promoted: tiny rounding differences increased iterations on a complex reference fit.
+A calibration stored in a file or in the instrument archive is in the observed
+frame. `redshift` maps it to a rest-frame model, `x = x_stored/(1+z)`; the
+matrix itself is unchanged, because rescaling a grid leaves the ratios of its
+bin widths unchanged. Leave `redshift=0` for observed-frame data and for a file
+saved from a response already in the model frame.
 
-The default `renormalize` is now False in `crop()` and `SpectralResponse`.
-True retains the previous cropped row-normalized behavior for compatibility; it
-is not an alternative physical redistribution law. `flexible=False` keeps the
-strict supplied grid and cannot retain additional source bins automatically.
+Passing the data points `x` to `from_instrument` or `from_fits` keeps only the
+data rows that predict them and the model samples that feed those rows, so
+contributions from just outside a fitting window are retained. For a square
+calibration the points must lie within half a step of its grid, one per bin; a
+frame mismatch is an error, not a reason to widen the tolerance. No model grid
+is invented beyond the stored calibration: at its boundary, missing
+contributions remain missing.
 
-No source grid is invented beyond the response supplied by the user or archive.
-At a genuine response boundary, missing contributions remain missing. Supply a
-response covering a wider native domain when the fitting window requires it.
+Select or mask observed samples after the response: dropping model samples
+removes flux that should reach the retained pixels.
 
-Existing archived/direct matrices are used as stored. Gaussian builders do not
-silently convert old files into the new convention: rebuild those responses from
-instrument calibration inputs when the new Gaussian law is needed. Old serialized
-archive recipes lacking the new defaults retain their historical normalization
-setting during reconstruction. New recipes preserve the requested window, so
-repeated loading does not expand the native grid further.
+### Instrument archive
 
-Cropped InstrumentResponse objects retain the original bin widths even across
-removed intervals; FITS round-trips preserve them in a BINWIDTH extension.
+`prism.modeling.operators.archive` keeps named calibrations. Package defaults
+live in `resources/responses`; user calibrations in `~/.prism/instruments`
+override them. Register a response with `rsp.save(path)` followed by
+`add_response_to_archive(name, filename)`; list them with `list_instruments()`.
+
+## Convolution operators
+
+`Convolution` computes g(t) = ∫ K(D) f(t − D) dD in t = x or
+t = ln x. The source is evaluated on a uniform lattice in t, anchored on the
+requested coordinates and extended by the largest kernel offset. Real FFTs with
+zero padding perform the convolution without periodic wrap-around, and
+four-point Lagrange weights sample the result on the requested coordinates.
+Requested coordinates that are uniform in t with the lattice step need no
+interpolation. `oversample` (default 3) sets lattice points per smallest
+requested spacing; the interpolation error falls roughly as oversample⁻³.
+
+- `Convolution(kernel, support, coordinate='linear'|'log')` samples a
+  one-input `Component` of the offset over ±support. The kernel acts as a
+  density in t and is not normalized. A kernel derivative gives analytic
+  Jacobians; otherwise only the kernel parameters are differentiated numerically.
+- The lattice range follows the parameter bounds: free shift or width
+  parameters need finite bounds; tighter bounds shorten the lattice.
+- Subclasses may supply an analytic kernel transform, as
+  `prism.modeling.astro.LOSVD` does (see `astro/README.md`).
+
+The FFT action costs about the same for any dispersion. For 150 source columns
+on an 881-pixel MUSE-like grid it took ~4 ms, against 3–20 ms for a sparse
+Gaussian matrix rebuilt for σ = 50–300 km/s. Matrices remain the right tool
+for kernels that vary along the spectrum, such as instrumental responses.
 
 ## Storage
 
-`InstrumentResponse.save()` stores the grid and matrix. Compressed output uses
-lossless GZIP compression; floating values are not quantized. This FITS format
-still materializes the matrix densely during storage/loading.
-
-Fixed `LinearOperatorModel` and `SpectralResponse` objects share sparse storage:
+Responses use Prism's versioned `PRISMLIN` FITS format: CSR arrays, numeric
+grids and FITS checksums. It is not an OGIP RMF.
 
 ```python
-operator.save('response.fits')
-operator = LinearOperatorModel.from_fits('response.fits')
+rsp.save('response.fits')
+rsp = Response.from_fits('response.fits')
 model.save('fit.fits', operator_file='response.fits')
 ```
 
-The generic operator accepts `matrix`, input grid `x`, and output grid `xout`.
-Rectangular matrices and grid units are preserved; coefficients must be
-finite, real and dimensionless. Output interpolation samples the resulting
-profile; it does not integrate it over data bins.
-
-Operator files use Prism's versioned `PRISMLIN` FITS format, with CSR arrays,
-grids, units, evaluation options and FITS checksums. This is not an OGIP RMF.
 A session stores relative resource paths and content fingerprints. By default,
-direct matrices use files named from the session root and a content fingerprint;
-identical resources can be reused. Move the session and resources together,
-preserving their relative layout. `operator_file=` selects one resource path
-(relative to the session directory) and requires exactly one fixed operator.
+direct matrices use files named from the session root and a fingerprint, and
+identical resources are reused. Move the session and resources together,
+preserving their layout. `operator_file=` selects one resource path (relative
+to the session directory) and requires exactly one response.
 
-Registered responses normally retain their reconstruction recipe instead of a
-matrix file. Loading verifies the reconstructed matrix fingerprint and rejects
-changed calibration. Use `operator_file=` to save an independent snapshot.
-Session overwrite never replaces a different existing resource: choose a new
-path, or use the default content-based name. Writes use temporary files and
-replace the destination only after successful completion.
+A response read from the archive keeps its recipe (instrument, data points and
+redshift) instead of a matrix file. Loading rebuilds it and verifies the
+fingerprint, rejecting a changed calibration; `operator_file=` saves an
+independent snapshot. Session overwrite never replaces a different existing
+resource, and writes replace the destination only after successful completion.
 
-## Astropy compatibility
-
-Native `Model.from_astropy(source) | operator` needs no Astropy patch.
-For an Astropy-root expression, explicitly call
-`prism.modeling.interop.astropy.install_pipe_patch()` before evaluation. The
-optional extension delegates to the shared numerical operation and does not
-define response physics. It is no longer installed when Prism is imported.
-Native Astropy pipe nodes can still require numerical Jacobians; use
-`has_native_pipe(model)` to detect them.
-
-## Saving and loading operators
-
-A supported response recipe or fixed operator resource is required for model
-round-trips. Standalone YAML can embed fixed matrices; FITS sessions use external
-resources. Custom matrices are supported through `LinearOperatorModel`, but custom
-operator subclasses and parameter-dependent actions require an explicit
-reconstruction rule and cannot be silently frozen. Missing resources, checksum
+`Convolution` and the kinematic operators of `astro` are saved as settings and parameters; a custom
+`Convolution` kernel is a named `Component`, supplied through
+`load_model(..., components=...)`. Other operators require an explicit
+reconstruction rule and are never silently frozen. Missing resources, checksum
 failures and changed fingerprints raise errors rather than substituting an
-unconvolved source. Choose `model_def=False` for parameter-only exports.
+unconvolved source.
 
-Callable parameter links still require explicit restoration in analysis code.
-The new model-tree/resource schema does not promise compatibility with earlier
-development files; regenerate saved products when migrating.
+## Migration from the former response classes
 
-For rest-frame wavelengths, pass `redshift` explicitly:
+`Response` replaces `LinearOperatorModel`, `InstrumentResponse` and
+`SpectralResponse`:
 
-```python
-rsp = SpectralResponse(instrument="MUSE-WFM", wave=spec.x, redshift=spec.redshift)
-```
+| Before | Now |
+| --- | --- |
+| `LinearOperatorModel(matrix, x=x, xout=xout)` | `Response(matrix, x, xout)` |
+| `InstrumentResponse.from_fixed_fwhm(x, fwhm)` | `Response.gaussian(x, fwhm)` |
+| `from_fixed_sigma(x, s)`, `from_fixed_resolution(x, R)` | `Response.gaussian(x, s*2.3548)`, `Response.gaussian(x, lambda w: w/R)` |
+| `from_variable_gaussian_resolution(x, lam, R)` | `Response.gaussian(x, x/np.interp(x, lam, R))` |
+| `SpectralResponse(instrument='MUSE-WFM', wave=x, redshift=z)` | `Response.from_instrument('MUSE-WFM', x, redshift=z)` |
+| `SpectralResponse(instrument=ir, wave=x)` | the response itself, or `Response.from_fits(file, x=x)` |
+| `InstrumentResponse(...).save_and_register(name)` | `rsp.save(path)` then `add_response_to_archive(name, filename)` |
 
-Archive wavelength grids are observed-frame Angstrom. The constructor matches
-`wave * (1 + redshift)` to that grid; `redshift=0` is appropriate for observed
-wavelengths. A frame mismatch is an error, not a reason to enlarge bin tolerance.
+The matrices are unchanged: the Gaussian law, the window kept around requested
+points and the archive cropping reproduce the former results exactly. Removed:
+`flexible=False` (evaluation off `xout` always interpolates), `renormalize`
+(legacy row normalization), unit-bearing operator grids, parameter-dependent
+`LinearOperatorModel` subclasses, and `source | response` on Astropy
+expressions with `install_pipe_patch()`; convert the source with
+`Model.from_astropy` first. Saved operator files and sessions from the former
+classes still load and are verified, except renormalized or non-flexible
+archive recipes.

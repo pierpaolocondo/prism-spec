@@ -24,8 +24,10 @@ class Model:
     arithmetic expression. One-input components are spectra or factors;
     two-input components implement ``evaluate(x, flux, *parameters)`` and can
     appear only on the right of ``|``. These general transforms preserve the
-    grid and use a numerical Jacobian. LinearOperatorModel instances instead
-    carry explicit input/output grids and may be rectangular.
+    grid and use a numerical Jacobian. Native operators, such as Response,
+    Convolution and LOSVD, choose their source grid for the requested
+    coordinates and provide analytic or operator-local parameter derivatives;
+    a Response carries explicit input/output grids and may be rectangular.
 
     Addition, subtraction, multiplication, division and powers preserve their
     parentheses. ``source | operator`` applies the operator after evaluating
@@ -137,10 +139,10 @@ class Model:
     def __neg__(self): return self * -1
 
     def __or__(self, other):
-        from .operators.matop import LinearOperatorModel
+        from .operators.native import _Operator
         self._spectrum()
         general = isinstance(other, Model) and other.op is None and other.component.n_inputs == 2
-        if not isinstance(other, LinearOperatorModel) and not general:
+        if not isinstance(other, _Operator) and not general:
             raise TypeError('Use a linear operator or an adapted evaluate(x, flux, *parameters) transform.')
         return Model(op='|', left=self, right=other)
 
@@ -187,13 +189,13 @@ class Model:
         the same parameters and the complete parent as evaluation context.
         Linear operators retain their public operator interface and flux action.
         """
-        from .operators.matop import LinearOperatorModel
+        from .operators.native import _Operator
         names = self.submodel_names
         components = {}
         for index, leaf in enumerate(self._components):
             name = leaf.name
             key = name if isinstance(name, str) and name and names.count(name) == 1 else index
-            if isinstance(leaf, LinearOperatorModel):
+            if isinstance(leaf, _Operator):
                 view = leaf
             else:
                 view = _component_view(leaf)
@@ -219,6 +221,27 @@ class Model:
         """
         return MappingProxyType({name: getattr(component, local)
                                  for name, (component, local) in self._owners.items()})
+
+    @property
+    def linear_params(self):
+        """Parameters on which the whole expression depends linearly.
+
+        The model is then affine in them, f = f0 + sum_i p_i * g_i(x), with f0
+        and g_i independent of these parameters. Leaves declare their own
+        linear parameters; the expression keeps them through +, -, the
+        numerator of /, the source of an operator (operators act linearly on
+        their input) and a product with a factor that has no free linear
+        parameters. Denominators and powers make them non-linear.
+
+        Raises
+        ------
+        ValueError
+            When both factors of a product have free linear parameters: the
+            product is bilinear and either side, but not both, can be solved
+            linearly. Choose them explicitly in the fitter.
+        """
+        names = {(id(leaf), local): key for key, (leaf, local) in self._owners.items()}
+        return tuple(names[id(leaf), local] for leaf, local in _linear_leaves(self))
 
     @property
     def parameters(self):
@@ -287,9 +310,12 @@ class Model:
     def fit_deriv(self):
         # An ordinary model's parameter derivatives do not describe its action
         # on an input profile. Do not silently omit operator/source derivatives.
+        from .operators.native import _Operator
         if any(node.op == '**' for node in self._expressions()):
             return None
         for component in self._components:
+            if isinstance(component, _Operator):
+                continue    # native operators always provide their parameter derivatives
             if component.n_inputs == 2 or (hasattr(component, 'get_matrix') and component.param_names):
                 return None
             if component.param_names and not callable(component.fit_deriv):
@@ -329,6 +355,46 @@ class Model:
 
 def _is_compound(model):
     return isinstance(model, CompoundModel) or isinstance(model, Model) and model.op is not None
+
+
+def _linear_leaves(node):
+    """(leaf, local name) pairs on which the expression `node` is affine."""
+    if node.op is None:
+        leaf = node.component
+        names = getattr(leaf, 'linear_params', None)
+        if names is None:     # Astropy leaves flag linearity in all parameters
+            names = leaf.param_names if getattr(leaf, 'linear', False) else ()
+        return [(leaf, name) for name in names]
+
+    left = _linear_leaves(node.left)
+    if node.op == '|':
+        return left             # the operator is linear in its source; its parameters are not
+    right = _linear_leaves(node.right)
+    if node.op in ('+', '-'):
+        return left + right
+    if node.op == '/':
+        return left             # the denominator cannot depend on numerator parameters
+    if node.op == '*':
+        if _free(left) and _free(right):
+            raise ValueError(
+                'Both factors of a product have free linear parameters: '
+                f'{_local_names(_free(left))} and {_local_names(_free(right))}. The product is bilinear; '
+                'pass the parameters to solve linearly to the fitter explicitly.')
+        return right if _free(right) else left
+    return []                   # '**'
+
+
+def _free(pairs):
+    """Linear candidates that a fit would vary: neither fixed nor linked."""
+    return [(leaf, name) for leaf, name in pairs
+            if not getattr(leaf, name).fixed and not getattr(leaf, name).tied]
+
+
+def _local_names(pairs):
+    counts = {}
+    for leaf, _ in pairs:
+        counts[leaf.name or type(leaf).__name__] = counts.get(leaf.name or type(leaf).__name__, 0) + 1
+    return ', '.join(f'{name} ({count})' for name, count in counts.items())
 
 
 def _component_view(component):

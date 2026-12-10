@@ -1,9 +1,10 @@
 """Native scientific fixtures; no Astropy line subclasses or production shims."""
 import numpy as np
 from astropy import units as u
-from prism.modeling import Component, LineSet
-from prism.modeling.lines import GaussianProfile
-from prism.modeling.lines.tables import normalize_linetable
+from prism.modeling import Component
+from prism.modeling.astro import LineSet
+from prism.modeling.astro.lines import GaussianProfile
+from prism.modeling.astro.lines.tables import normalize_linetable
 
 
 def make_line(amplitude=1., position=5000., offset=0., fwhm=1000., redshift=0.,
@@ -17,7 +18,7 @@ def make_line(amplitude=1., position=5000., offset=0., fwhm=1000., redshift=0.,
                   redshift=redshift)
     model = Component(profile, values, derivative=profile.derivative, name=name)
     model.position.fixed = model.redshift.fixed = True
-    model.component._separable_linear_params = ('amplitude',)
+    model.component.linear_params = ('amplitude',)
     for flag, settings in [('bounds', bounds), ('fixed', fixed), ('tied', tied)]:
         for key, value in (settings or {}).items():setattr(getattr(model, key), flag, value)
     return model

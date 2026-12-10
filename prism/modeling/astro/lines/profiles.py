@@ -1,5 +1,5 @@
 """
-prism.modeling.lines.profiles — analytic line profile functions.
+prism.modeling.astro.lines.profiles — analytic line profile functions.
 
 Provides vectorised 1-D profile functions, their analytic derivatives,
 integrated-flux formulas, and velocity-parameterised wrappers used by the

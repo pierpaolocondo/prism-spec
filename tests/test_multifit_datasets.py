@@ -4,7 +4,9 @@ import pytest
 from astropy.modeling import Parameter
 from scipy.sparse import eye
 from numpy.testing import assert_allclose, assert_array_equal
-from prism.modeling import Component, LinearOperatorModel, select_line
+from prism.modeling import Component, Response
+from prism.modeling.astro import select_line
+from operator_helpers import Gain as _Gain
 from prism.modeling.fitting import Dataset, FitResult, TRF, SherpaLM, HAS_SHERPA
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
@@ -34,7 +36,7 @@ def observations():
         y = gain*(intercept+slope*x)+.02*np.sin(3*x)
         y[4] = np.nan
         data[label] = Dataset(x, y, yerr=np.full(size, .5), weights=weights, mask=mask,
-            response=LinearOperatorModel(gain*eye(size), x=x))
+            response=Response(gain*eye(size), x))
     return data
 
 
@@ -82,10 +84,8 @@ def test_named_independent_fits_match_weighted_linear_reference(engine, nproc, t
     assert not np.allclose(result['blue'].parameters, result['red'].parameters)
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=.7, bounds=(.1, 3.))
-    def get_matrix(self, x, gain):
-        return gain*self.matrix
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=.7, bounds=(.1, 3.), name=name)
 
 
 @pytest.mark.parametrize('nproc', [1, 2])

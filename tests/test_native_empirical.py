@@ -5,7 +5,8 @@ from scipy.interpolate import BSpline as ScipyBSpline
 from astropy import units as u
 from astropy.modeling.models import BlackBody
 from prism.modeling import Model
-from prism.modeling.models import BSpline, FixedTemplate, BalmerContinuum
+from prism.modeling.models import BSpline, FixedTemplate
+from prism.modeling.astro import BalmerContinuum
 from prism.modeling.fitting import TRF, FitResult
 from prism.modeling.fitting.evaluation import _ModelEvaluation
 

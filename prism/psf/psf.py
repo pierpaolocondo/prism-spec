@@ -19,7 +19,7 @@ from numpy.polynomial import Polynomial
 from scipy.optimize import least_squares, lsq_linear
 from scipy.interpolate import BSpline
 
-from ..modeling.models.spatial import MoffatPSF, EllipticalMoffatPSF
+from .models import MoffatPSF, EllipticalMoffatPSF
 
 from .._version import __version__
 

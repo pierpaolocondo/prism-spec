@@ -4,12 +4,13 @@ import numpy as np
 import pytest
 from astropy import units as u
 from numpy.testing import assert_allclose
-from prism.modeling import Component,LineSet,select_line,measure_line
-from prism.modeling.lines import GaussianProfile
-from prism.modeling.lines.profiles import gaussian
-from prism.modeling.lines.measurements.sampling import _selection_parameter_specs
+from prism.modeling import Component
+from prism.modeling.astro import LineSet, select_line, measure_line
+from prism.modeling.astro.lines import GaussianProfile
+from prism.modeling.astro.lines.profiles import gaussian
+from prism.modeling.astro.lines.measurements.sampling import _selection_parameter_specs
 from prism.modeling.fitting import TRF
-from prism.modeling.operators.matop import LinearOperatorModel
+from prism.modeling import Response
 from prism.modeling.io import load_model
 
 
@@ -80,7 +81,7 @@ def test_parent_links_response_and_roundtrip(tmp_path):
     a,b=native(),native('broad',900.)
     b.amp_hb.link=a.amp_hb/2
     x=np.linspace(4800,5100,1001)
-    model=(a+b)|LinearOperatorModel(np.eye(x.size),x=x,xout=x)
+    model=(a+b)|Response(np.eye(x.size), x, x)
     selection=select_line(model,'Hb',components=[a,b])
     a.amp_hb=4.
     assert_allclose(selection(x),select_line(a,'Hb')(x)+select_line(native('reference',900.),'Hb')(x))

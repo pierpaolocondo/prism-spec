@@ -16,15 +16,15 @@ For linear-operator pipe models (convolved models, ``h = M @ f``):
 
 import numpy as np
 from astropy.modeling import CompoundModel
-from ..composition import Model, _is_compound
+from .composition import Model, _is_compound
 from astropy.modeling.models import Const1D, Identity
 
-from ..operators.matop import is_linear_operator_pipe
+from .operators.response import _is_response_pipe
 
 
 def _get_operator_info(model):
     """Return the top-level linear-operator pipe node, or ``None``."""
-    if is_linear_operator_pipe(model):
+    if _is_response_pipe(model):
         return model
     return None
 
@@ -198,7 +198,7 @@ class ModelComponents(dict):
             add_item(Identity(1, name=op_name), op_name)
 
         def traverse(submodel):
-            if is_linear_operator_pipe(submodel):
+            if _is_response_pipe(submodel):
                 traverse(submodel.left)
                 add_operator_marker(submodel)
                 return
@@ -261,7 +261,7 @@ class ModelComponents(dict):
         if not _is_compound(model):
             return [model]
 
-        if is_linear_operator_pipe(model):
+        if _is_response_pipe(model):
             source_components = self._expand_additive(model.left)
             return [_wrap_component(component, model) for component in source_components]
         
@@ -305,7 +305,7 @@ class ModelComponents(dict):
 
     def _construct_compound_name(self, model):
         """Build a descriptive name like ``A*B`` from a compound model."""
-        if is_linear_operator_pipe(model):
+        if _is_response_pipe(model):
             left_name = self._get_component_name(model.left)
             if _is_compound(model.left):
                 left_name = f"({left_name})"

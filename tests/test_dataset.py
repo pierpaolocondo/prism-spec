@@ -9,7 +9,7 @@ from scipy.integrate import trapezoid
 from scipy.sparse import csr_matrix, eye
 
 from prism.data import Spectrum
-from prism.modeling import Component, LinearOperatorModel, Model
+from prism.modeling import Component, Response, Model
 from prism.modeling.fitting import Dataset, HAS_SHERPA, TRF, SherpaLM
 from prism.modeling.fitting.problem import _FitProblem
 from prism.modeling.fitting.data import _prepare_fit_data, _resolve_fit_inputs
@@ -39,7 +39,7 @@ def observation():
                             np.arange(2, 121, 2))).reshape(-1)
     matrix = csr_matrix((np.tile([.2, .6, .2], len(output)), (rows, cols)),
                         shape=(len(output), len(native)))
-    response = LinearOperatorModel(matrix, x=native, xout=output)
+    response = Response(matrix, native, output)
     x = np.linspace(output[2], output[-3], 77)
     design = np.column_stack([np.interp(x, output, matrix@np.ones_like(native)),
                               np.interp(x, output, matrix@native)])
@@ -95,7 +95,7 @@ def test_prediction_includes_masked_samples_and_composes_declared_operators():
     assert_allclose(data.predict(model), design@model.parameters, atol=1e-12)
     assert data.predict(model).shape == data.y.shape
     native = data.response.x
-    extra = LinearOperatorModel(2*eye(len(native)), x=native)
+    extra = Response(2*eye(len(native)), native)
     assert_allclose(data.predict(model | extra), 2*design@model.parameters, atol=1e-12)
     assert_allclose(model(native), continuum(native, 1., .1))
 

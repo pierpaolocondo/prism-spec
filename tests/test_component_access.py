@@ -6,8 +6,9 @@ from astropy.modeling.models import Gaussian1D
 from numpy.testing import assert_allclose
 from scipy.sparse import eye
 
-from prism.modeling import Component, LinearOperatorModel, Model
-from prism.modeling.lines import GaussianLines
+from prism.modeling import Component, Response, Model
+from operator_helpers import Gain as _Gain
+from prism.modeling.astro.lines import GaussianLines
 
 
 def constant(x, amplitude):
@@ -73,11 +74,8 @@ def test_unnamed_and_duplicate_named_components_have_explicit_position_keys():
         assert components[keys[1]].params['amplitude'] is second.amplitude
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=1.)
-
-    def get_matrix(self, x, gain):
-        return self.matrix*float(np.asarray(gain).item())
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=1., bounds=(None, None), name=name)
 
 
 def test_pipe_access_retains_the_public_operator_and_its_flux_action():

@@ -1,26 +1,16 @@
 """Prepared numerical evaluation shared by the SciPy and Sherpa adapters."""
 
 import numpy as np
-from astropy.modeling import CompoundModel
-
-from ..operators.instrument import SpectralResponse, _sample_response
-from ..operators.matop import LinearOperatorModel, _apply_matrix
+from ..operators.native import _Operator
 from .utils import _analytic_jacobian_parameter_major
 
 
-def _contains_pipe(model):
-    if not isinstance(model, CompoundModel):
-        return False
-    return model.op == '|' or _contains_pipe(model.left) or _contains_pipe(model.right)
-
-
 class _ModelEvaluation:
-    """Separate a fixed spectral response from its source for one fit.
+    """Prepared evaluation of one model on one grid.
 
-    The numerical path supports scalar parameters and an arithmetic
-    source. Other models retain their existing Astropy evaluation semantics;
-    in particular, custom or parameter-dependent operators are never frozen.
-    Parameter constraints and final model updates remain the fitter's concern.
+    Native expressions use ``_CompositeEvaluation``; other Astropy models keep
+    their own evaluation and derivative. Parameter constraints and final model
+    updates remain the fitter's concern.
     """
 
     def __new__(cls, model, x):
@@ -32,95 +22,13 @@ class _ModelEvaluation:
     def __init__(self, model, x):
         self.model = model
         self.x = x
-        self.source = None
-        self.derivatives = None
         self.stateless = False
-        if not (
-            isinstance(model, CompoundModel)
-            and model.op == '|'
-            and type(model.right) in (LinearOperatorModel, SpectralResponse)
-            and not _contains_pipe(model.left)
-            and not hasattr(x, 'unit')
-            and all(getattr(model, name).size == 1 for name in model.param_names)
-        ):
-            return
-
-        leaves = model.left.traverse_postorder() if isinstance(model.left, CompoundModel) else [model.left]
-        if any(not isinstance(leaf, CompoundModel)
-               and not type(leaf).__module__.startswith(('astropy.modeling.', 'prism.modeling.'))
-               for leaf in leaves):
-            return
-
-        response = model.right
-        native = response.x
-        if hasattr(native, 'unit'):
-            return
-        # Reuse the response's sampling convention: fold on the native grid,
-        # then interpolate onto observed samples (including masks/subsets).
-        self.matrix = response.get_matrix(x) if native is None else response.matrix
-        self.sample = None
-        if native is not None:
-            self.x = native
-            if not response._same_grid(x):
-                if not response.flexible:
-                    raise ValueError('Response grid differs from the fitting grid with flexible=False.')
-                self.sample = response._get_interp_cache(x)
-        elif self.matrix.shape[1] != len(x):
-            raise ValueError('Response matrix and fitting grid have incompatible sizes.')
-        self.source = model.left
-        self.stateless = not model.has_tied
-
-        # A sum needs no intermediate spectra or derivative concatenations.
-        # Keep products, quotients and other compositions on the existing path.
-        parts = []
-        def collect(component, sign=1):
-            if isinstance(component, CompoundModel):
-                if component.op not in ('+', '-'):
-                    return False
-                right_sign = sign if component.op == '+' else -sign
-                return collect(component.left, sign) and collect(component.right, right_sign)
-            if component.n_inputs != 1 or component.n_outputs != 1 or not callable(component.fit_deriv):
-                return False
-            parts.append((component, sign))
-            return True
-
-        if collect(self.source) and len(parts) > 1:
-            self.derivatives = []
-            offset = 0
-            for component, sign in parts:
-                stop = offset + len(component.param_names)
-                self.derivatives.append((component, slice(offset, stop), sign))
-                offset = stop
-
-    def _fold(self, values):
-        # Apply the same matrix to a spectrum or all Jacobian columns at once.
-        folded = _apply_matrix(self.matrix, values)
-        if self.sample is None:
-            return folded
-        return _sample_response(folded, self.sample)
 
     def __call__(self, parameters):
-        if self.source is None:
-            return self.model(self.x)
-        flux = self.source.evaluate(self.x, *parameters)
-        return self._fold(flux)
+        return self.model(self.x)
 
     def fit_deriv(self, parameters):
-        if self.source is None:
-            return self.model.fit_deriv(self.x, *parameters)
-        if self.derivatives is None:
-            source_deriv = _analytic_jacobian_parameter_major(
-                self.source, self.source.fit_deriv(self.x, *parameters))
-        else:
-            source_deriv = np.empty((len(parameters), len(self.x)))
-            for component, span, sign in self.derivatives:
-                derivative = component.fit_deriv(self.x, *parameters[span])
-                source_deriv[span] = _analytic_jacobian_parameter_major(component, derivative)
-                if sign < 0:
-                    source_deriv[span] *= -1
-
-        folded = self._fold(source_deriv.T).T
-        return folded if self.model.col_fit_deriv else folded.T
+        return self.model.fit_deriv(self.x, *parameters)
 
 
 from dataclasses import dataclass
@@ -136,14 +44,10 @@ class _EvaluationNode:
     left: object = None
     right: object = None
     operator: object = None
-    output: object = None
-    matrix: object = None
-    cache: object = None
     right_indices: object = None
     linear: bool = False
     function: object = None
     terms: object = None
-    slots: object = None
 
 
 class _CompositeEvaluation:
@@ -180,8 +84,6 @@ class _CompositeEvaluation:
 
     def _prepare(self, model, x, identities):
         from ..composition import _OPERATIONS
-        from ..operators.instrument import SpectralResponse
-        from ..operators.matop import LinearOperatorModel
         node = _EvaluationNode(model.op, x)
         if model.op is None:
             component = model.component
@@ -197,25 +99,18 @@ class _CompositeEvaluation:
             return node
         if model.op == '|':
             response = model.right
-            if isinstance(response, LinearOperatorModel):
-                same = response._same_grid(x)
-                if not same and not response.flexible:
-                    raise ValueError('Operator output grid differs from the requested coordinates.')
-                native = response._native_input(x)
-                grid = x if native is None else native
+            if isinstance(response, _Operator):
+                # Operators choose the source grid for the requested output.
+                action = response._prepare_grid(getattr(x, 'value', x))
+                grid = action.x*x.unit if hasattr(x, 'unit') else action.x
                 left = self._prepare(model.left, grid, identities)
                 right = np.array([identities[id(getattr(response,n))] for n in response.param_names], dtype=int)
-                fixed = type(response) in (LinearOperatorModel, SpectralResponse)
-                output = response.xout if response.xout is not None else x
-                matrix = response.get_matrix(output) if fixed else None
-                cache = None if same else response._get_interp_cache(x)
                 node.left = left
-                node.operator = response
-                node.output = output
-                node.matrix = matrix
-                node.cache = cache
+                node.operator = action
                 node.right_indices = right
                 node.linear = True
+                node.indices = np.sort(np.r_[left.indices, right])
+                return node
             else:
                 # General profile transforms receive coordinates and the full
                 # source spectrum. This contract preserves the requested grid.
@@ -236,16 +131,14 @@ class _CompositeEvaluation:
         node.indices = indices
         node.function = _OPERATIONS[model.op]
         if model.op in ('+', '-'):
+            # Flatten nested sums: one derivative block per signed term.
             terms = []
             for child,sign in [(left,1), (right,1 if model.op == '+' else -1)]:
                 if child.terms is None:
                     terms.append((child, sign))
                 else:
-                    terms.extend((term, sign*s) for term,s,_ in child.terms)
-            node.terms = [(term,sign,self._selector(np.searchsorted(indices,term.indices))) for term,sign in terms]
-        else:
-            node.slots = (self._selector(np.searchsorted(indices,left.indices)),
-                             self._selector(np.searchsorted(indices,right.indices)))
+                    terms.extend((term, sign*s) for term,s in child.terms)
+            node.terms = terms
         return node
 
     @staticmethod
@@ -253,21 +146,14 @@ class _CompositeEvaluation:
         if node.op is None:
             return False
         if node.op == '|':
-            return _CompositeEvaluation._needs_values(node.left)
+            # Derivatives with respect to operator parameters act on the source values.
+            return bool(node.linear and len(node.right_indices)) or _CompositeEvaluation._needs_values(node.left)
         return node.op not in ('+','-') or _CompositeEvaluation._needs_values(node.left) or _CompositeEvaluation._needs_values(node.right)
 
     @staticmethod
     def _fold(node, values, p):
-        matrix = node.matrix
-        if matrix is None:
-            matrix = node.operator.get_matrix(node.output, *p[node.right_indices])
-        result = _apply_matrix(matrix, values)
-        if node.cache is None:
-            return result
-        unit = getattr(result, 'unit', None)
-        array = result.to_value(unit) if unit is not None else result
-        sampled = _sample_response(array, node.cache)
-        return sampled*unit if unit is not None else sampled
+        # One operator action for spectra and for source Jacobian columns.
+        return node.operator.apply(values, *p[node.right_indices])
 
     def _value(self, node, p, cache):
         op = node.op
@@ -295,36 +181,73 @@ class _CompositeEvaluation:
     def __call__(self, parameters):
         return self._value(self.root, parameters, None)
 
-    def _derivative(self, node, p, values):
+    @staticmethod
+    def _rows(indices, wanted):
+        """Global parameter indices of the derivative rows to compute."""
+        return indices if wanted is None else indices[wanted[indices]]
+
+    def _derivative(self, node, p, values, wanted):
+        # Rows follow self._rows(node.indices, wanted): sorted global indices.
+        rows = self._rows(node.indices, wanted)
         if node.op is None:
             component = node.component
-            if not component.param_names:
-                return np.empty((0,len(node.x)))
-            return _analytic_jacobian_parameter_major(component, component.fit_deriv(node.x, *p[node.select]))
+            if not len(rows):
+                return np.empty((0, len(node.x)))
+            full = _analytic_jacobian_parameter_major(component, component.fit_deriv(node.x, *p[node.select]))
+            keep = None if wanted is None else wanted[node.indices]
+            # Return the leaf's own array when all rows are kept (no copy).
+            return full if keep is None or keep.all() else full[keep]
         if node.op == '|':
-            return self._fold(node, self._derivative(node.left, p, values).T, p).T
-        result = np.empty((len(node.indices),len(node.x)))
-        if node.terms is not None:
-            for term,sign,slots in node.terms:
-                result[slots] = self._derivative(term, p, values)
-                if sign < 0:
-                    result[slots] *= -1
+            source = self._derivative(node.left, p, values, wanted)
+            # One operator action for all requested source columns at once.
+            folded = self._fold(node, source.T, p).T if len(source) else np.empty((0, len(node.x)))
+            operator_rows = self._rows(node.right_indices, wanted)
+            if not len(operator_rows):
+                return folded
+            # Chain rule for source parameters; operator parameters act on the source.
+            result = np.empty((len(rows), folded.shape[1]))
+            result[np.searchsorted(rows, self._rows(node.left.indices, wanted))] = folded
+            derivative = node.operator.derivative(values[id(node.left)], *p[node.right_indices])
+            selected = slice(None) if wanted is None else wanted[node.right_indices]
+            result[np.searchsorted(rows, operator_rows)] = derivative[selected]
             return result
-        left,right = node.left,node.right
-        a,b = values[id(left)],values[id(right)]
-        ja,jb = self._derivative(left,p,values),self._derivative(right,p,values)
+        result = np.empty((len(rows), len(node.x)))
+        if node.terms is not None:
+            for term, sign in node.terms:
+                block = np.searchsorted(rows, self._rows(term.indices, wanted))
+                result[block] = self._derivative(term, p, values, wanted)
+                if sign < 0:
+                    result[block] *= -1
+            return result
+        left, right = node.left, node.right
+        a, b = values[id(left)], values[id(right)]
+        ja, jb = self._derivative(left, p, values, wanted), self._derivative(right, p, values, wanted)
+        slot_a = np.searchsorted(rows, self._rows(left.indices, wanted))
+        slot_b = np.searchsorted(rows, self._rows(right.indices, wanted))
         if node.op == '*':
-            result[node.slots[0]] = ja*b
-            result[node.slots[1]] = jb*a
+            result[slot_a] = ja*b
+            result[slot_b] = jb*a
         elif node.op == '/':
-            result[node.slots[0]] = ja/b
-            result[node.slots[1]] = -jb*a/b**2
+            result[slot_a] = ja/b
+            result[slot_b] = -jb*a/b**2
         return result
 
-    def fit_deriv(self, parameters):
+    def fit_deriv(self, parameters, rows=None):
+        """Analytic Jacobian, shape (n_parameters, n_coordinates).
+
+        rows : array_like of bool, optional
+            Parameters whose derivative rows to compute; the others are zero.
+            Unrequested source columns are not propagated through operators.
+        """
         if not self.analytic:
             raise NotImplementedError('Use a whole-model numerical Jacobian for this transform/expression.')
         values = {}
         if self.needs_values:
             self._value(self.root, parameters, values)
-        return self._derivative(self.root, parameters, values)
+        wanted = None if rows is None else np.asarray(rows, dtype=bool)
+        derivative = self._derivative(self.root, parameters, values, wanted)
+        if wanted is None:
+            return derivative
+        result = np.zeros((len(parameters), len(self.root.x)))
+        result[self._rows(self.root.indices, wanted)] = derivative
+        return result

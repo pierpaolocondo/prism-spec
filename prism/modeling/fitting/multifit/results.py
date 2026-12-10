@@ -486,7 +486,7 @@ class MultiFitResult:
         key = bool(additive)
         cached = self._template_components.get(key)
         if cached is None:
-            from ...models.components import get_components
+            from ...components import get_components
             cached = get_components(self._template_model, additive=additive)
             self._template_components[key] = cached
         return cached
@@ -504,7 +504,7 @@ class MultiFitResult:
         additive : bool
             If True, resolve from additive components.
         """
-        from ...models.components import get_components
+        from ...components import get_components
         model = self.get_model(index)
         return get_components(model, additive=additive)[component]
 
@@ -626,7 +626,7 @@ class MultiFitResult:
         """Fill one output using a single work model; never copy per spaxel."""
         import operator
         from ...composition import Model
-        from ...models.components import get_components
+        from ...components import get_components
         from ..evaluation import _CompositeEvaluation
         from ..utils import _get_tied_info, _apply_tied_fast
 
@@ -988,7 +988,7 @@ class SpectrumFitResult:
     def comps(self):
         """Model components for this fitted spaxel (all leaf components)."""
         if self._comps is None:
-            from ...models.components import get_components
+            from ...components import get_components
             self._comps = get_components(self.model, additive=False)
         return self._comps
 
@@ -996,7 +996,7 @@ class SpectrumFitResult:
     def addcomps(self):
         """Additive-only model components for this fitted spaxel."""
         if self._addcomps is None:
-            from ...models.components import get_components
+            from ...components import get_components
             self._addcomps = get_components(self.model, additive=True)
         return self._addcomps
 

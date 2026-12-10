@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 from astropy import units as u
-from prism.modeling import LineSet
+from prism.modeling.astro import LineSet
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
 from prism.modeling.io import load_model
-from prism.modeling.lines import profiles
+from prism.modeling.astro.lines import profiles
 
 
 def table():

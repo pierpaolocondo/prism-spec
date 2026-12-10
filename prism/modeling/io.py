@@ -58,12 +58,12 @@ def _operator_files(model, filename, operator_file=None):
     """Plan fixed operator resources; archived recipes need no sidecar by default."""
     from astropy.modeling import CompoundModel
     from .composition import Model, _is_compound
-    from .operators.matop import LinearOperatorModel
-    from .operators.storage import _operator_digest, _operator_state
+    from .operators.response import Response
+    from .operators.storage import _check_persistable, _operator_digest
     operators = {}
     def collect(node):
-        if isinstance(node, LinearOperatorModel):
-            _operator_state(node)
+        _check_persistable(node)
+        if isinstance(node, Response):
             if operator_file is not None or node.recipe.get('type') != 'instrument':
                 operators[id(node)] = node
         elif _is_compound(node):
@@ -96,7 +96,7 @@ def _serialize_model(model, operator_files=None):
     """Serialize a definition with per-call resources, never shared global state."""
     if model is None:
         return None
-    from .models import serialization  # noqa: F401 (registers YAML hooks)
+    from . import serialization  # noqa: F401 (registers YAML hooks)
     class SessionDumper(astropy_yaml.AstropyDumper):
         pass
     from .parameters import _encode_links
@@ -116,8 +116,7 @@ def _serialize_model(model, operator_files=None):
 
 def _write_session(hdus, filename, resources, overwrite):
     """Reuse verified resources; publish the session only after all writes succeed."""
-    from .operators.matop import LinearOperatorModel
-    from .operators.storage import _operator_digest, _atomic_write
+    from .operators.storage import _load_operator, _atomic_write
     session = Path(filename).resolve()
     if session.exists() and not overwrite:
         raise FileExistsError(f'File exists: {session}')
@@ -126,8 +125,8 @@ def _write_session(hdus, filename, resources, overwrite):
         for resource in resources.values():
             target = resource['target']
             if target.exists():
-                existing = LinearOperatorModel.from_fits(target)
-                if _operator_digest(existing) != resource['fingerprint']:
+                _, fingerprint = _load_operator(target)
+                if fingerprint != resource['fingerprint']:
                     raise FileExistsError(f'Operator resource has different content; choose another operator_file: {target}')
             else:
                 resource['operator'].save(target)
@@ -390,7 +389,7 @@ def load_model(filename: str, *, components=None):
     """
     # Ensure prism YAML hooks are active
     try:
-        import prism.modeling.models.serialization  # noqa: F401
+        import prism.modeling.serialization  # noqa: F401
     except ImportError:
         pass
     with fits.open(filename) as hdul:

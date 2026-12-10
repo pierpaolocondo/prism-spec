@@ -4,9 +4,10 @@ import types
 import numpy as np
 import pytest
 from astropy import units as u
-from prism.modeling import Component, select_line
-from prism.modeling.lines import GaussianLines, LineSet
-from prism.modeling.lines.measurements import lines
+from prism.modeling import Component
+from prism.modeling.astro import select_line
+from prism.modeling.astro.lines import GaussianLines, LineSet
+from prism.modeling.astro.lines.measurements import lines
 from prism.modeling.fitting import Dataset, FitResult, TRF
 from prism.modeling.fitting.utils import _free_parameter_indices
 from prism.modeling.fitting.uncertainty.resample import BootstrapResult
@@ -48,7 +49,7 @@ def test_single_lineset_catalog_has_every_transition_and_no_model_flux_method():
 
 
 def test_explicit_single_component_contract_and_module_namespace():
-    from prism.modeling import lines as module
+    from prism.modeling.astro import lines as module
     assert isinstance(module,types.ModuleType)
     model=source();continuum=Component(lambda x,c:np.full_like(x,c),{'c':2.},name='continuum')
     compound=model+continuum
@@ -114,9 +115,9 @@ def test_single_component_fit_does_not_require_identifier():
 
 def test_preparation_copies_fit_context_only_once_for_all_measurements():
     from unittest.mock import patch
-    from prism.modeling.lines.measurements.catalog import _line_context
+    from prism.modeling.astro.lines.measurements.catalog import _line_context
     fitted=result()
-    with patch('prism.modeling.lines.measurements.catalog._line_context',wraps=_line_context) as prepare:
+    with patch('prism.modeling.astro.lines.measurements.catalog._line_context',wraps=_line_context) as prepare:
         view=lines(fitted,component='narrow')
         view.flux();view.eqw('continuum')
         assert prepare.call_count==1

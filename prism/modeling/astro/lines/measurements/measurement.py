@@ -1,7 +1,7 @@
 """Model-selection adapters for deterministic line measurements."""
 import numpy as np
 import astropy.units as u
-from ...metrics import Metric
+from ....metrics import Metric
 from .selection import SelectedLineProfile, SelectedLineCollection, select_line
 from .results import LineResult, MultiLineMeasurements, _METRIC_NAMES, _metric_units
 from .numerical import _compute_profile_metrics, _compute_ew_numerical
@@ -200,8 +200,8 @@ def _continuum_grid(selection, window):
 
 
 def _continuum_level(selection, x):
-    from ...operators.matop import is_linear_operator_pipe
-    if is_linear_operator_pipe(selection.source_model):
+    from ....operators.response import _is_response_pipe
+    if _is_response_pipe(selection.source_model):
         raise ValueError('Pass an explicit intrinsic continuum for equivalent widths from response-pipe selections.')
     model = selection._coerce_output_array(selection.source_model(x), name='continuum model')
     line = selection._coerce_output_array(selection.evaluate(x), name='line profile')
@@ -214,7 +214,7 @@ def _continuum_level(selection, x):
 def _eqw_continuum(selection, continuum):
     """Resolve a named intrinsic continuum in the same live parameter graph."""
     if isinstance(continuum, str):
-        from ...models.components import get_components
+        from ....components import get_components
         component = get_components(selection.source_model, additive=False)[continuum]
         if component.n_inputs != 1:
             raise ValueError('An EW continuum must be a one-input spectral component.')
@@ -234,7 +234,7 @@ def _eqw_value(selection, continuum, x_arr, x_cont):
 
 
 def _measure_eqw(selection, continuum, x, window, num):
-    from ...fitting.utils import _ParameterMap, apply_tied
+    from ....fitting.utils import _ParameterMap, apply_tied
     x_arr = _measurement_grid(selection, x, window, num)
     x_cont = _continuum_grid(selection, window) if continuum is None else None
     resolved = _eqw_continuum(selection, continuum)
@@ -303,7 +303,7 @@ def _measure_eqw(selection, continuum, x, window, num):
 
 def _analytic_flux(selection):
     """Total intrinsic flux with the full fit-graph delta-method uncertainty."""
-    from ...fitting.utils import apply_tied, _reduce_tied_analytic_jacobian, _free_parameter_indices
+    from ....fitting.utils import apply_tied, _reduce_tied_analytic_jacobian, _free_parameter_indices
     model = selection._parameter_model
     apply_tied(model)
     rows = {id(getattr(model, name)): i for i, name in enumerate(model.param_names)}

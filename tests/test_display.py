@@ -10,7 +10,7 @@ import astropy.units as u
 from prism.modeling.interop import astropy as model_display
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.interop.astropy import tie
-from prism.modeling.models.components import get_components
+from prism.modeling.components import get_components
 from prism.modeling.display import (
     format_fit_html,
     format_fit_text,
@@ -19,7 +19,7 @@ from prism.modeling.display import (
     get_model_expression,
 )
 from prism.modeling.fitting import MultiFitResult
-from prism.modeling.operators import LinearOperatorModel
+from prism.modeling import Response
 
 
 def _build_multifit_cube():
@@ -115,13 +115,13 @@ def test_model_components_accessor():
 
 def test_model_components_split_nested_additive_pipe():
     x = np.linspace(-5.0, 5.0, 121)
-    lsf = LinearOperatorModel(np.eye(x.size), x=x, name='lsf')
-    rsp = LinearOperatorModel(np.eye(x.size), x=x, name='rsp')
-    broadened = (
+    lsf = Response(np.eye(x.size), x, name='lsf')
+    rsp = Response(np.eye(x.size), x, name='rsp')
+    broadened = Model.from_astropy(
         models.Gaussian1D(1.0, -1.0, 0.5, name='core')
         + models.Gaussian1D(0.8, 1.2, 0.9, name='wing')
     ) | lsf
-    model = models.Const1D(0.1, name='cont') + broadened
+    model = Model.from_astropy(models.Const1D(0.1, name='cont')) + broadened
 
     comps = get_components(model, additive=True)
     deconvolved = get_components(model | rsp, additive=True, deconvolve=True)

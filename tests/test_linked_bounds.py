@@ -6,11 +6,12 @@ from astropy import units as u
 from astropy.modeling import Fittable1DModel, Parameter
 from scipy.sparse import eye
 
-from prism.modeling import Component, LinearOperatorModel
+from prism.modeling import Component, Response
 from prism.modeling.parameters import _Parameter
 from prism.modeling.fitting import Dataset, FitResult, TRF, SherpaLM, HAS_SHERPA
 from prism.modeling.fitting.constraints import _box_limits, _box_bounds
 from prism.modeling.fitting.utils import _ParameterMap
+from operator_helpers import Gain as _Gain
 from prism.modeling.fitting.problem import _FitProblem
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
@@ -235,10 +236,8 @@ def test_regular_invalid_mapped_constraint_precedes_workers(kind, monkeypatch):
         fitter.multifit(model, np.arange(17.), np.ones((2, 17)), progress=False, **options)
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=.7, bounds=(.1, 3.))
-    def get_matrix(self, x, gain):
-        return gain*self.matrix
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=.7, bounds=(.1, 3.), name=name)
 
 
 @pytest.mark.parametrize('engine', ENGINES)
@@ -275,8 +274,8 @@ def test_unit_conversion_is_preserved_in_the_linked_interval():
 
 def test_covariance_draws_obey_the_linked_target_interval():
     from line_helpers import make_line
-    from prism.modeling import select_line
-    from prism.modeling.lines.measurements.sampling import _draw_selection_samples
+    from prism.modeling.astro import select_line
+    from prism.modeling.astro.lines.measurements.sampling import _draw_selection_samples
     first = make_line(amplitude=2., name='first')
     second = make_line(amplitude=4., name='second')
     for component in (first, second):

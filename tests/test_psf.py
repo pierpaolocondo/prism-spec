@@ -263,7 +263,7 @@ def test_planar_background_recovery_and_roundtrip(tmp_path):
 def test_fwhm_moffat_models_are_astropy_models():
     from astropy.modeling import Fittable2DModel
     from astropy.modeling.models import Gaussian2D
-    from prism.modeling.models.spatial import MoffatPSF, EllipticalMoffatPSF
+    from prism.psf.models import MoffatPSF, EllipticalMoffatPSF
     beta, width = 2.7, 3.1
     circular = MoffatPSF(amplitude=5, fwhm=width, beta=beta)
     assert isinstance(circular, Fittable2DModel)
@@ -281,7 +281,7 @@ def test_fwhm_moffat_models_are_astropy_models():
 
 
 def test_elliptical_moffat_recovery_and_resolution(tmp_path):
-    from prism.modeling.models.spatial import MoffatPSF, EllipticalMoffatPSF
+    from prism.psf.models import MoffatPSF, EllipticalMoffatPSF
     from prism.data import Cube
     y, x = np.indices((19, 19))
     dx, dy = x-9.2, y-8.8
@@ -315,7 +315,7 @@ def test_elliptical_moffat_recovery_and_resolution(tmp_path):
 
 
 def test_bspline_exact_recovery_and_equal_parameter_budget(tmp_path):
-    from prism.modeling.models.spatial import MoffatPSF
+    from prism.psf.models import MoffatPSF
     from prism.psf.psf import _state
     model=MoffatPSF(fwhm=2,fixed={'beta':True,'x_0':True,'y_0':True})
     x=np.linspace(-1,1,25)
@@ -340,7 +340,7 @@ def test_bspline_exact_recovery_and_equal_parameter_budget(tmp_path):
 def test_bspline_physical_bounds_and_legacy_fits(tmp_path):
     import json,warnings
     from astropy.io import fits
-    from prism.modeling.models.spatial import MoffatPSF
+    from prism.psf.models import MoffatPSF
     from prism.psf.psf import _state
     model=MoffatPSF(fwhm=.8,bounds={'fwhm':(.1,1.5)},fixed={'beta':True,'x_0':True,'y_0':True})
     x=np.linspace(-1,1,25)
@@ -367,7 +367,7 @@ def test_bspline_physical_bounds_and_legacy_fits(tmp_path):
 
 
 def test_bspline_domain_reaches_band_edges_smoothly(tmp_path):
-    from prism.modeling.models.spatial import MoffatPSF
+    from prism.psf.models import MoffatPSF
     from prism.psf.psf import _state
     model=MoffatPSF(fwhm=2,fixed={'beta':True,'x_0':True,'y_0':True})
     bands=Table({'wave':[5100.,6000.,6900.], 'success':[True]*3,

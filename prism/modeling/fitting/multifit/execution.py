@@ -80,9 +80,6 @@ def _multifit_worker_initializer(snapshot_file):
     with open(snapshot_file, 'rb') as stream:
         state = dill.load(stream)
     set_max_evaluations(state.pop('max_evaluations'))
-    if state.pop('astropy_pipe'):
-        from ...interop.astropy import install_pipe_patch
-        install_pipe_patch()
     global _MULTIFIT_WORKER_STATE
     _MULTIFIT_WORKER_STATE = state
 
@@ -217,11 +214,9 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
     def _multifit_workers(self, nproc, *, statistic, skip_invalid, kwargs, **state):
         """Prepare the common spawn snapshot and keep it alive until collection."""
         from ..extension import get_max_evaluations
-        from astropy.modeling import CompoundModel
         state.update(fitter=self._multifit_spawn_fitter(), statistic=statistic,
                      skip_invalid=bool(skip_invalid), kwargs=kwargs,
-                     max_evaluations=get_max_evaluations(),
-                     astropy_pipe=bool(getattr(CompoundModel, '_prism_linear_operator_patch', False)))
+                     max_evaluations=get_max_evaluations())
         with TemporaryDirectory(prefix='prism-workers-') as directory:
             snapshot_file = os.path.join(directory, 'worker.pkl')
             with open(snapshot_file, 'wb') as stream:

@@ -1,4 +1,3 @@
-from prism import experimental
 from prism.modeling.interop import astropy as astropy_fitting
 from line_helpers import make_line
 import os
@@ -11,9 +10,10 @@ from astropy.modeling import fitting as ast_fitting, models
 
 from prism.data import Cube
 import prism.modeling.fitting as prism_fitting
-from prism.modeling import select_line
+from prism.modeling.astro import select_line
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.fitting.scipyfit import TRF
+from prism.modeling.fitting import SeparableTRF
 from prism.modeling.fitting.uncertainty import covar_attach
 from prism.modeling.io import load_model
 from prism.modeling.models import BSpline, FixedTemplate
@@ -123,14 +123,14 @@ def test_multifit_skip_invalid_false_raises_for_fully_masked_spectrum():
 
 def test_multifit_ignores_non_finite_initpar_overrides():
     fitter = astropy_fitting.TRFLSQFitter()
-    model = models.Linear1D(slope=0.5, intercept=1.0)
+    model = models.Gaussian1D(amplitude=1.0, mean=0.5, stddev=0.8)
     x = np.linspace(-2.0, 2.0, 81)
     y = model(x)
     values = np.stack([y, y])
     yerr = np.full_like(values, 0.05)
     initpars = {
-        'slope': np.array([np.nan, 0.4]),
-        'intercept': np.array([np.nan, 0.9]),
+        'amplitude': np.array([np.nan, 0.9]),
+        'mean': np.array([np.nan, 0.4]),
     }
 
     result = fitter.multifit(
@@ -138,7 +138,7 @@ def test_multifit_ignores_non_finite_initpar_overrides():
     )
 
     assert np.all(result.success)
-    assert np.isfinite(result.slope.value).all()
+    assert np.isfinite(result.mean.value).all()
 
 
 def test_prism_trf_max_evaluations_controls():
@@ -220,8 +220,8 @@ def test_prism_astropy_wrapper_attaches_covariance_without_native_patch():
 def test_separable_trf_matches_exact_linear_solution_for_empirical_compound():
     x, y, yerr, _, init = _build_separable_empirical_dataset()
 
-    separable = experimental.SeparableTRF()
-    fitted_sep = separable(init.copy(), x, y, yerr=yerr, inplace=False)
+    separable = SeparableTRF()
+    fitted_sep = separable(init.copy(), x, y, yerr=yerr, inplace=False).model
 
     plain = TRF()
     fitted_plain = plain(init.copy(), x, y, yerr=yerr, inplace=False).model
@@ -246,16 +246,15 @@ def test_separable_trf_matches_exact_linear_solution_for_empirical_compound():
     assert separable.fit_info['n_nonlinear'] == 0
 
 
-def test_inspect_separable_reports_linear_and_nonlinear_blocks():
+def test_separable_trf_partitions_free_linear_and_nonlinear_parameters():
+    x = np.linspace(4990.0, 5025.0, 120)
     model = make_line(amplitude=1.0, position=5007.0, offset=0.0, fwhm=200.0)
+    assert model.linear_params == ('amplitude',)
 
-    info = experimental.inspect_separable(model)
-
-    assert info['supported']
-    assert info['linear_params'] == ('amplitude',)
-    assert info['nonlinear_params'] == ('offset', 'fwhm')
-    assert info['fixed_params'] == ('position', 'redshift')
-    assert info['tied_params'] == ()
+    fitter = SeparableTRF()
+    fitter(model, x, make_line(amplitude=2.0, position=5007.0, offset=10.0, fwhm=180.0)(x))
+    assert fitter.fit_info['n_linear'] == 1
+    assert fitter.fit_info['n_nonlinear'] == 2     # offset, fwhm; position and redshift are fixed
 
 
 def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
@@ -266,8 +265,8 @@ def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
     y = truth(x) + rng.normal(0.0, yerr[0], size=x.size)
 
     init = make_line(amplitude=1.0, position=5007.0, offset=-120.0, fwhm=500.0)
-    fitter = experimental.SeparableTRF()
-    fitted = fitter(init, x, y, yerr=yerr, inplace=False)
+    fitter = SeparableTRF()
+    fitted = fitter(init, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['n_linear'] == 1
     assert fitter.fit_info['n_nonlinear'] == 2
@@ -281,14 +280,15 @@ def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
 def test_separable_trf_exposes_covariance_for_fully_linear_case():
     x, y, yerr, _, init = _build_separable_empirical_dataset(seed=27)
 
-    fitter = experimental.SeparableTRF(covariance=False)
-    fitted = fitter(init.copy(), x, y, yerr=yerr, inplace=False)
+    fitter = SeparableTRF()
+    result = fitter(init.copy(), x, y, yerr=yerr, inplace=False)
 
+    # Unbounded linear model: the covariance is the exact inverse of D^T W^2 D.
     assert fitter.fit_info['param_cov'] is not None
-    assert hasattr(fitted, '_param_cov')
-    assert fitted.covariance is not None
-    assert np.all(np.isfinite(np.diag(fitted.covariance)))
-    assert all(np.isfinite(getattr(fitted, name).std) for name in fitted.param_names)
+    assert np.all(np.isfinite(np.diag(result.covariance)))
+    assert all(np.isfinite(result.params[name].std) for name in result.param_names)
+    reference = TRF()(init.copy(), x, y, yerr=yerr, inplace=False)
+    np.testing.assert_allclose(result.covariance, reference.covariance, rtol=1e-6, atol=1e-12)
 
 
 def test_separable_trf_respects_linear_parameter_bounds():
@@ -299,11 +299,13 @@ def test_separable_trf_respects_linear_parameter_bounds():
 
     init = make_line(amplitude=1.0, position=5007.0, offset=0.0, fwhm=200.0)
     init.amplitude.bounds = (0.0, 1.5)
-    fitter = experimental.SeparableTRF()
-    fitted = fitter(init, x, y, yerr=yerr, inplace=False)
+    fitter = SeparableTRF()
+    fitted = fitter(init, x, y, yerr=yerr, inplace=False).model
 
-    assert fitter.fit_info['outer_jacobian'] == '2-point'
+    # A coefficient at its bound leaves the projection: the outer Jacobian stays analytic.
+    assert fitter.fit_info['outer_jacobian'] == 'analytic'
     assert np.isclose(fitted.amplitude.value, 1.5, atol=1e-8)
+    assert fitter.fit_info['param_cov'][0, 0] == 0.0        # held at the bound
 
 
 def test_separable_trf_supports_tied_linear_amplitudes():
@@ -325,8 +327,8 @@ def test_separable_trf_supports_tied_linear_amplitudes():
     model.fwhm_1.fixed = True
     model.amplitude_1.tied = lambda m: 0.5 * m.amplitude_0
 
-    fitter = experimental.SeparableTRF()
-    fitted = fitter(model, x, y, yerr=yerr, inplace=False)
+    fitter = SeparableTRF()
+    fitted = fitter(model, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['n_linear'] == 1
     assert np.isclose(fitted.amplitude_0.value, 3.0, atol=1e-6)
@@ -352,8 +354,8 @@ def test_separable_trf_uses_projected_analytic_jacobian_with_smooth_ties():
     model.amplitude_1.tied = lambda m: 0.5 * m.amplitude_0
     model.fwhm_1.tied = lambda m: m.fwhm_0
 
-    fitter = experimental.SeparableTRF()
-    fitted = fitter(model, x, y, yerr=yerr, inplace=False)
+    fitter = SeparableTRF()
+    fitted = fitter(model, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['outer_jacobian'] == 'analytic'
     assert np.isclose(fitted.amplitude_0.value, 4.0, atol=1e-4)
@@ -378,14 +380,14 @@ def test_separable_trf_rejects_nonlinear_ties_inside_linear_block():
     model.fwhm_1.fixed = True
     model.amplitude_1.tied = lambda m: m.amplitude_0 ** 2
 
-    fitter = experimental.SeparableTRF()
-    with pytest.raises(ValueError, match='do not preserve linear superposition'):
+    fitter = SeparableTRF()
+    with pytest.raises(ValueError, match='not affine in the declared linear parameters'):
         fitter(model, x, y, inplace=False)
 
 
 def test_separable_trf_raises_when_no_linear_block_is_available():
     x, y, init = _build_gaussian_dataset()
-    fitter = experimental.SeparableTRF()
+    fitter = SeparableTRF()
     with pytest.raises(ValueError, match='no free linear parameters'):
         fitter(init, x, y, inplace=False)
 

@@ -1,4 +1,4 @@
-"""Native fixed templates and B-splines with explicit numeric units."""
+"""Native fixed templates, template combinations and B-splines with explicit numeric units."""
 import copy
 import numbers
 import numpy as np
@@ -6,7 +6,7 @@ from scipy.interpolate import interp1d, BSpline as _ScipyBSpline
 from ..component import Component, _Function
 from ..composition import Model
 
-__all__ = ['FixedTemplate', 'BSpline']
+__all__ = ['FixedTemplate', 'Templates', 'BSpline']
 
 
 def _numeric_array(values, name):
@@ -71,6 +71,119 @@ class FixedTemplate(Component):
         Model.__init__(self, component=leaf)
 
 
+class _Library(_Function):
+    def __init__(self, x, templates, interp_kind, fill_value, weights, name):
+        self._x = _numeric_array(x, 'x').copy()
+        self._templates = _numeric_array(templates, 'templates').copy()
+        if (self._x.ndim != 1 or self._x.size < 2 or not np.isfinite(self._x).all()
+                or not np.all(np.diff(self._x) > 0)):
+            raise ValueError('Template x must be finite and increasing, with at least two coordinates.')
+        if self._templates.ndim < 2 or self._templates.shape[-1] != self._x.size:
+            raise ValueError('templates must have shape (..., len(x)): one spectrum per leading index.')
+        if not np.isfinite(self._templates).all():
+            raise ValueError('Templates must be finite; mask unusable data instead of inserting NaN.')
+        self._x.setflags(write=False)
+        self._templates.setflags(write=False)
+        self._interp_kind = interp_kind
+        self._fill_value = fill_value
+        # One spectrum per row, leading axes flattened in C order: row k is weight wk.
+        self._rows = self._templates.reshape(-1, self._x.size)
+        parameters = {f'w{k}': 1. for k in range(len(self._rows))}
+        unknown = set(weights)-set(parameters)
+        if unknown:
+            raise TypeError(f'Unknown template weights: {sorted(unknown)}.')
+        parameters.update(weights)
+        self._init_parameters(parameters, name)
+        for key in self.param_names:
+            getattr(self, key).bounds = (0., None)
+        self.linear_params = self.param_names
+        self._derivative = self._jacobian
+        self.fit_deriv = self._jacobian
+        self._grid = None
+        self._sampled = None
+
+    @property
+    def weights(self):
+        """Current weights on the template grid, shape ``templates.shape[:-1]``."""
+        values = [getattr(self, name).value for name in self.param_names]
+        return np.reshape(values, self._templates.shape[:-1])
+
+    def _sample(self, x):
+        """Templates at x, shape (n_templates, len(x)); zero or extrapolated outside."""
+        interpolate = interp1d(self._x, self._rows, kind=self._interp_kind, axis=1, copy=False,
+                               fill_value=self._fill_value, bounds_error=False, assume_sorted=True)
+        return interpolate(_numeric_array(x, 'x'))
+
+    def _prepare_grid(self, x):
+        # Fits evaluate on one grid: interpolate the library once per prepared copy.
+        prepared = copy.copy(self)
+        prepared._grid = x
+        prepared._sampled = self._sample(x)
+        prepared._sampled.setflags(write=False)   # fixed columns: operators may cache their transforms
+        prepared._derivative = prepared._jacobian
+        prepared.fit_deriv = prepared._jacobian
+        return prepared
+
+    def _design(self, x):
+        if self._sampled is not None and x is self._grid:
+            return self._sampled
+        return self._sample(x)
+
+    def evaluate(self, x, *weights):
+        return np.asarray(weights) @ self._design(x)
+
+    def _jacobian(self, x, *weights):
+        return self._design(x)
+
+
+class Templates(Component):
+    """Fit a non-negative linear combination of tabulated spectra.
+
+    The profile is f(x) = sum_k wk * T_k(x), with each template T_k
+    interpolated from its tabulated coordinates. Examples are stellar
+    population libraries, empirical Fe II templates or any fixed basis.
+
+    Parameters
+    ----------
+    x : array_like
+        Finite increasing coordinates of the tabulated templates, in the
+        numeric units of the model coordinates.
+    templates : array_like
+        Template values with shape (..., len(x)). Leading axes, such as age and
+        metallicity, are flattened in C order: weight wk multiplies
+        ``templates.reshape(-1, len(x))[k]``. The ``weights`` property returns
+        them on the grid of leading axes.
+    interp_kind : str, optional
+        SciPy interpolation kind, default 'linear', as in FixedTemplate. This
+        samples the templates at the requested coordinates; it does not
+        integrate them over bins.
+    fill_value : float or str, optional
+        Value outside the tabulated domain (default zero), or 'extrapolate'.
+    name : str, optional
+        Component label, default 'templates'.
+    **weights
+        Initial weights w0, w1, ...; omitted weights default to one.
+
+    Notes
+    -----
+    Weights are bounded below by zero, as for physical template mixtures; edit
+    ``component.wk.bounds`` to allow negative contributions. All weights are
+    ``linear_params``: separable fitters solve them exactly. Fits interpolate
+    the library once per evaluation grid; the derivative with respect to wk is
+    T_k. Template normalization sets the unit of the weights.
+    """
+    def __init__(self, x, templates, interp_kind='linear', fill_value=0., name='templates',
+                 **weights):
+        leaf = _Library(x, templates, interp_kind, fill_value, weights, name)
+        leaf._model_class = type(self)
+        Model.__init__(self, component=leaf)
+
+    @property
+    def weights(self):
+        """Current weights on the template grid, shape ``templates.shape[:-1]``."""
+        return self.component.weights
+
+
 class _Spline(_Function):
     def __init__(self, knots, degree, coefficients, name):
         self._knots = _numeric_array(knots, 'knots').copy()
@@ -88,7 +201,7 @@ class _Spline(_Function):
             raise TypeError(f'Unknown spline coefficients: {sorted(unknown)}.')
         parameters.update(coefficients)
         self._init_parameters(parameters, name)
-        self._separable_linear_params = self.param_names
+        self.linear_params = self.param_names
         self._derivative = self._jacobian
         self.fit_deriv = self._jacobian
         self._grid = None

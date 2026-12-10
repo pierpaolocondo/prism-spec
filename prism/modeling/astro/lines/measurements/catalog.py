@@ -2,8 +2,8 @@
 import numpy as np
 from astropy.table import QTable
 
-from ...composition import Model
-from ...models.components import get_components
+from ....composition import Model
+from ....components import get_components
 from ..component import _LineGroup
 from .selection import _line_context, _SelectionEntry, SelectedLineProfile
 
@@ -105,7 +105,7 @@ def lines(model, component=None):
 
     Notes
     -----
-    Imported from prism.modeling.lines.measurements. This function is not exported
+    Imported from prism.modeling.astro.lines.measurements. This function is not exported
     from prism.modeling because that name identifies the spectral-lines module.
     Fit inputs are copied once when preparing the view, not once per transition.
     Standalone model inputs retain live parameters, as select_line does. Rebuild

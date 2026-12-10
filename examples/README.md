@@ -9,7 +9,7 @@ Sherpa is an alternative only when installed separately.
 | [Custom Components](Custom%20Components.ipynb) | Define a function, optional analytic derivatives and parameter bounds; fit, inspect and reload a result. |
 | [Line Components](Line%20Components.ipynb) | Ready-made Gaussian/Lorentzian/Voigt sets; custom profiles, transition weights, shared parameters and line measurements. |
 | [Model Single Spectrum](Model%20Single%20Spectrum.ipynb) | Correct an observed spectrum, build an AGN model, apply a response and propagate uncertainty. Includes 200 bootstrap refits. |
-| [Operators and Responses](Operators%20and%20Responses.ipynb) | Define a custom linear operator and separate instrumental response from intrinsic model. |
+| [Operators and Responses](Operators%20and%20Responses.ipynb) | Build responses from a matrix or a Gaussian line-spread function, integrate a fine model over pixels, and separate the instrumental response from the intrinsic model. |
 | [Joint Fitting](Joint%20Fitting.ipynb) | Fit observations with different responses and selected parameter links; contrast joint and independent fitting. |
 | [Model Data Cube](Model%20Data%20Cube.ipynb) | Fit spaxels independently and recover spatial parameter/error maps. |
 | [Multi-Spectrum Line Extraction](Multi-Spectrum%20Line%20Extraction.ipynb) | Measure lines and equivalent widths across an independently fitted series. |
@@ -17,6 +17,8 @@ Sherpa is an alternative only when installed separately.
 | [Empirical Subtraction](Empirical%20Subtraction.ipynb) | Reshape a reference spectrum with splines, reject outliers and inspect residuals. |
 | [Chromatic PSF](Chromatic%20PSF.ipynb) | Fit an isolated star and describe its wavelength-dependent PSF. |
 | [Aperture Correction](Aperture%20Correction.ipynb) | Compare aperture and PSF-based extraction; the supplied calibration makes this independent of the PSF notebook. |
+| [Synthetic Stellar Cube](Synthetic%20Stellar%20Cube.ipynb) | Build a MUSE-like cube with known stellar kinematics and populations as a benchmark for template fitting; requires SPS templates in `resources/sps/`. |
+| [Stellar Populations](Stellar%20Populations.ipynb) | Fit SSP templates with a LOSVD and regularization to every spaxel; recover kinematics, mean ages, metallicities and masses against the synthetic truth. Run Synthetic Stellar Cube first. |
 
 For a concise overview of data, models, fitters and result objects, start with
 [Model Single Spectrum](Model%20Single%20Spectrum.ipynb). The opening measurement

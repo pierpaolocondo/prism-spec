@@ -92,7 +92,7 @@ including its neutral reference cube `examples/data/fieldstar.fits`.
 
 ```python
 from astropy.modeling.models import Planar2D
-from prism.modeling.models import MoffatPSF
+from prism.psf.models import MoffatPSF
 from prism.psf import fitbands, fittrends, ChromaticPSF
 
 model = MoffatPSF(amplitude=100, x_0=12, y_0=13, fwhm=3, beta=2.5)
@@ -317,8 +317,8 @@ position="center", derivative=None, name=None)` applies a numerical profile to
 weighted transitions without generating Astropy descriptors or model classes.
 
 ```python
-from prism.modeling import LineSet
-from prism.modeling.lines.profiles import gaussian
+from prism.modeling.astro import LineSet
+from prism.modeling.astro.lines.profiles import gaussian
 
 narrow = LineSet(
     gaussian, linetable,
@@ -423,9 +423,11 @@ independent coordinate.
 
 ## Line domain
 
-Native line components, profiles and tables live in `lines`; post-fit selection
-and measurements live in `lines.measurements`. The historical Astropy line constructors have been removed. See `lines/README.md` for the selected-transition contract and
-import migration.
+Native line components, profiles and tables live in `astro.lines`; post-fit
+selection and measurements live in `astro.lines.measurements`. The historical
+Astropy line constructors have been removed. See `astro/lines/README.md` for the
+selected-transition contract, and `astro/README.md` for the kinematic, stellar
+and AGN components and the import migration.
 
 ## Consistent plotting and saving
 

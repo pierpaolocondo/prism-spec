@@ -9,23 +9,22 @@ from astropy.modeling import FittableModel, Parameter, CompoundModel
 from astropy.modeling.models import Gaussian1D, Const1D, Planar2D
 from scipy.sparse import csr_matrix, eye
 from scipy.integrate import trapezoid
-from prism.modeling import Model, LinearOperatorModel
-from prism.modeling.models import get_components, format_model_text
+from prism.modeling import Model, Response
+from prism.modeling import get_components, format_model_text
 from prism.modeling.fitting import TRF, SherpaLM, FittingWithOutlierRemoval, HAS_SHERPA
-from prism.experimental import SeparableTRF
+from prism.modeling.fitting import SeparableTRF
 from prism.modeling.fitting.evaluation import _ModelEvaluation
 from prism.modeling.io import load_model
-from prism.modeling.lines.measurements import select_line
+from operator_helpers import Gain as _Gain
+from prism.modeling.astro.lines.measurements import select_line
 
 
 _ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
     not HAS_SHERPA, reason='Sherpa unavailable'))]
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=.4, bounds=(.01, 5.))
-    def get_matrix(self, x, *parameters):
-        return self.matrix*parameters[0]
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=.4, bounds=(.01, 5.), name=name)
 
 
 class Normalize(FittableModel):
@@ -39,7 +38,7 @@ class Normalize(FittableModel):
 
 
 def response(x):
-    return LinearOperatorModel(eye(len(x),format='csr'),x=x,name='response')
+    return Response(eye(len(x),format='csr'), x,name='response')
 
 
 def lines():
@@ -93,7 +92,7 @@ def test_rectangular_operator_nested_grid_and_no_astropy_compound_patch():
     x=np.linspace(-4,4,81);out=x[::4]
     matrix=np.zeros((len(out),len(x)))
     for i in range(len(out)):matrix[i,4*i]=1.
-    op=LinearOperatorModel(csr_matrix(matrix),x=x,xout=out)
+    op=Response(csr_matrix(matrix), x, out)
     a=Gaussian1D(2,.2,.7);b=Gaussian1D(.3,1.5,.4)
     model=((Model.from_astropy(a)+b)|response(x))|op
     expected=2*np.exp(-.5*((out-.2)/.7)**2)+.3*np.exp(-.5*((out-1.5)/.4)**2)
@@ -107,7 +106,7 @@ def test_rectangular_operator_nested_grid_and_no_astropy_compound_patch():
 def test_operator_order_is_not_commuted_with_a_multiplicative_factor():
     x=np.linspace(-4,4,81)
     matrix=np.eye(len(x))*.5+np.eye(len(x),k=2)*.5
-    op=LinearOperatorModel(csr_matrix(matrix),x=x)
+    op=Response(csr_matrix(matrix), x)
     a=Model.from_astropy(Gaussian1D(2.,0.,.3))
     t=1.-Model.from_astropy(Gaussian1D(.7,.4,1.))
     before=(t*a)|op;after=t*(a|op)
@@ -150,7 +149,7 @@ def test_parameterized_linear_operator_is_not_frozen_and_includes_its_sensitivit
     source=Gaussian1D(2.,.1,.7,fixed={'amplitude':True,'mean':True,'stddev':True})
     model=Model.from_astropy(source)|Gain(matrix=eye(len(x)),x=x)
     y=3.2*2*np.exp(-.5*((x-.1)/.7)**2)
-    assert model.fit_deriv is None
+    assert model.fit_deriv is not None
     result=engine()(model,x,y,yerr=np.full(len(x),.02),inplace=False)
     assert result.model.gain_1.value==pytest.approx(3.2,rel=1e-6)
     np.testing.assert_allclose(result.predict(x),y,atol=1e-6)
@@ -186,11 +185,12 @@ def test_builtin_general_transform_roundtrips_without_assuming_linearity(tmp_pat
 def test_unit_aware_ordinary_evaluation_and_native_operator_coordinates():
     x=np.linspace(4990,5010,101)*u.AA
     source=Gaussian1D(amplitude=2*u.Jy,mean=5000*u.AA,stddev=2*u.AA)
-    model=Model.from_astropy(source)|LinearOperatorModel(eye(len(x)),x=x.to(u.nm))
+    # Response grids are numeric, in the unit of the evaluation coordinate.
+    model=Model.from_astropy(source)|Response(eye(len(x)), x.value)
     np.testing.assert_allclose(model(x).to_value(u.Jy),source(x).to_value(u.Jy))
-    # Numeric kernels convert the declared native coordinate grid once.
     expected=source(x).to_value(u.Jy)
-    np.testing.assert_allclose(_ModelEvaluation(model,x.to_value(u.nm))(model.parameters),expected)
+    with pytest.raises(TypeError,match='numeric'):
+        Response(eye(len(x)), x)
     with pytest.raises(TypeError,match='numeric data'):
         TRF()(model,x,expected,yerr=np.ones(len(x)))
 
@@ -216,7 +216,7 @@ def test_separable_fit_and_outlier_rejection_use_the_native_expression():
     model=Model.from_astropy(source)
     y=3.*np.exp(-.5*((x-.1)/.6)**2)
     fitted=SeparableTRF(linear_params=['amplitude'])(model,x,y,inplace=False)
-    np.testing.assert_allclose(fitted(x),y,atol=1e-7)
+    np.testing.assert_allclose(fitted.predict(x),y,atol=1e-7)
     corrupted=y.copy();corrupted[30]+=20
     fitter=FittingWithOutlierRemoval(TRF(),niter=3,sigma=3)
     result=fitter(model,x,corrupted,yerr=np.full(len(x),.05),inplace=False)
@@ -244,7 +244,7 @@ def test_invalid_transform_placement_and_unsupported_astropy_composition_fail_ea
 
 
 def test_additive_operator_terms_keep_links_to_the_full_parent():
-    from prism.modeling.models import get_components
+    from prism.modeling import get_components
     x=np.linspace(4970,5030,101)
     a,b=lines()
     model=(Model.from_astropy(a)+b)|response(x)

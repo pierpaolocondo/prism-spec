@@ -4,9 +4,9 @@ import pytest
 import astropy.units as u
 from astropy.table import QTable
 
-from prism.modeling.lines import profiles
-from prism.modeling.lines import export, set_directory, trim_line_lists
-from prism.modeling.lines import tables as line_tables
+from prism.modeling.astro.lines import profiles
+from prism.modeling.astro.lines import export, set_directory, trim_line_lists
+from prism.modeling.astro.lines import tables as line_tables
 from prism.utils.tools import air_to_vac
 
 
@@ -193,7 +193,7 @@ def test_native_kinematics_linear_vs_wavelength_domain():
 
 
 def test_agn_factory_uses_current_local_line_table_path(tmp_path,monkeypatch):
-    from prism.modeling.models import agn
+    from prism.modeling.astro import agn
     monkeypatch.setattr(line_tables, '_directory', None)
     set_directory(tmp_path/'lines')
     export('feII_model', window=(4700.,7000.), directory=tmp_path/'lines')

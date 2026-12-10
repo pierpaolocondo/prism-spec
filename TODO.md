@@ -69,10 +69,11 @@
   evaluation counts. The small two-Gaussian timing is not evidence of scaling.
   Optimize only measured bottlenecks when the practical benefit justifies the
   added complexity, preserving scientific readability and numerical behavior.
-- Evaluate the model on an independent, finer grid and integrate the response-folded prediction over observed bins; consider analytic profile integrals and selective component refinement where useful.
+- Fine-grid evaluation is available through a rectangular `Response` (`Response.gaussian(fine, fwhm, xout=data_grid)` integrates over the data pixels). Still open: a convenient way to build the fine grid for an arbitrary data grid, analytic profile integrals and selective component refinement where useful.
 - Optional initialization and parameter-scaling strategies for difficult fits, benchmarked with both SciPy and Sherpa.
 - Rework LMFitter for reliable bounded and linked fits.
-- Optimize SeparableTRF for line models; validate reduced derivatives, active bounds and covariance.
+- SeparableTRF: declare LineSet amplitudes as linear_params and benchmark line fits; support joint
+  (multi-dataset) separable fits; consider warm-started NNLS for large template sets.
 - Evaluate an optimized XSPEC-inspired Levenberg–Marquardt implementation against the existing engines.
 
 
@@ -98,9 +99,14 @@
 - Keep components, parameter graphs, algebra, constraints, numerical fitting and
   persistence independent of spectral physics. Generic 1D functions already use
   the same native `Component` and fitting engines.
-- Keep transition sets, kinematic conventions and spectral responses in domain
-  specializations. Consider a dedicated `spectral` model namespace after the
-  current migration; avoid another premature directory reshuffle.
+- Astrophysical components live in `prism.modeling.astro` (lines, kinematics,
+  stellar populations, AGN); responses and convolutions are generic operators.
+  On a concrete non-astronomical case (laboratory, Raman, diffraction peaks),
+  split `astro.lines`: profiles, `LineSet` with `position="center"` and the
+  post-fit measurements into a generic `spectral` namespace; velocity-based
+  `*Lines`, Angstrom transition tables, `LOSVD`, `ssp` and AGN presets stay in
+  `astro`. Define the generic unit, position and width conventions from that
+  case rather than in advance.
 - A future `base` collection may provide elementary generic models. It is not
   required for fitting user-defined functions or for completing this review.
 - Extend the generic native coordinate contract to 2D as a primary architecture
@@ -116,15 +122,30 @@
 - When a concrete template/population workflow is adopted, support efficient
   numerical template/coefficient blocks and a validated linear/non-linear split;
   do not require one Python component object per template coefficient.
-- Add regularization or kinematic penalties through an explicit numerical
-  objective extension, retaining separate data-statistic diagnostics. Correlated
+- Quadratic penalties on linear blocks exist for SeparableTRF (`smoothness`,
+  pPXF regularization). Penalties on non-linear parameters, such as pPXF's
+  h3/h4 bias, and penalties for the other fitters remain an explicit objective
+  extension, retaining separate data-statistic diagnostics. Correlated
   data errors likewise require an explicit residual-weighting extension. These
   are future capabilities, not new requirements for the present 1.0 review.
+- Separate the fit statistic from the minimizer. A statistic maps model and
+  data to residuals or to a scalar cost; minimizers declare which form they
+  require (residual vector: TRF, LM, separable; scalar cost with optional
+  gradient: simplex, quasi-Newton, sampling). Support Poisson statistics such
+  as Cash/C-stat, for least-squares minimizers through signed deviance
+  residuals whose squared sum equals the statistic. Note that a separable
+  linear solve is no longer ordinary least squares under Poisson statistics
+  and requires iteratively reweighted least squares. Keep penalty terms
+  compatible with this split.
 
 ## Follow-up from notebook review
 
 - Add a native interface for arbitrary transformations of upstream model values,
-  beyond the current matrix operators. Define coordinates, parameters, input/output
+  beyond the current operators. Linear native operators now share the
+  `apply(values, *parameters)` action (Response, Convolution, LOSVD);
+  parameter-dependent matrix operators are no longer a public extension point
+  since `LinearOperatorModel` was removed, and non-linear whole-profile
+  transforms still use the Astropy route. Define coordinates, parameters, input/output
   grids and boundaries, chain-rule derivatives and session reconstruction; coordinate
   this with operator-aware line selection below. These need not be convolutions.
 - Define operator-aware line selection: distinguish instrumental responses from
@@ -136,3 +157,18 @@
 - Evaluate explicit spline edge constraints or curvature regularization only
   when demanded by calibration data; repeated endpoint knots alone do not
   constrain endpoint derivatives.
+- On a concrete need (high-resolution X-ray data with feature-rich tables):
+  improve `Shift`/`Redshift` on features unresolved by the source sampling.
+  For WINE `abs.mod` shifted by 30000 km/s the cubic lattice interpolation
+  errs by up to 2-3e-3 in transmission (median 5e-6) at oversample=3. Options:
+  an adaptive lattice step, or evaluating the source exactly at x/s.
+- On a concrete need: smoother interpolation in `Tabulated`. Options are
+  interpolation of log values (geometric mean between nodes, for spectra that
+  change by orders of magnitude; needs a positive floor) and PCHIP along each
+  axis (monotone, continuous derivative at nodes, 4^d instead of 2^d corners).
+  Both depart from XSPEC's linear interpolation: keep linear the default.
+- Low priority, only on a concrete need: Gauss-Hermite emission lines. The
+  profile and its transform live in LOSVD; a line version would move them to
+  lines/profiles.py and refuse instfwhm for h != 0, since a Gauss-Hermite
+  profile convolved with a Gaussian is no longer one with the same h3, h4.
+  Users can already define it as a custom LineSet profile.

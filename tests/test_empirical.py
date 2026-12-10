@@ -2,7 +2,8 @@ import numpy as np
 from astropy.stats import sigma_clip
 
 from prism.modeling.fitting import FittingWithOutlierRemoval, TRF
-from prism.modeling.models import BSpline, FixedTemplate, get_components
+from prism.modeling.models import BSpline, FixedTemplate
+from prism.modeling import get_components
 
 
 def _bspline_kwargs(knots, values):

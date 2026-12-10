@@ -4,11 +4,12 @@ prism.modeling — general components, fitting, domain models and I/O.
 Submodules
 ----------
 models
-    Astropy-compliant spectral models and component factories.
-lines
-    Post-fit line selection, measurement, and uncertainty sampling.
+    Generic tabulated and empirical components (templates, splines, grids).
 operators
-    Linear operators applied to source models.
+    Linear operators applied to source models (responses, convolutions).
+astro
+    Astrophysical components: lines and their measurements, kinematics,
+    stellar populations and AGN presets.
 fitting
     Single-spectrum and multi-spectrum fitting tools.
 io
@@ -16,14 +17,10 @@ io
 """
 from .composition import Model
 from .component import Component
-from .lines import LineSet
-from .lines.measurements import (
-    LineResult, Metric, MultiLineMeasurements, SelectedLineProfile,
-    SelectedLineCollection, measure_line, profile_metrics,
-    sample_line_measurements, select_line,
-)
-from .operators.matop import LinearOperatorModel, is_linear_operator_pipe
-from .operators.instrument import InstrumentResponse, SpectralResponse
+from .metrics import Metric
+from .components import get_components, ModelComponents
+from .operators.response import Response
+from .operators.convolution import Convolution
 from .display import (
     get_model_expression,
     format_model_text,
@@ -32,3 +29,6 @@ from .display import (
     format_fit_html,
     show_model,
 )
+
+# YAML hooks for native components, operators and supported Astropy models.
+from . import serialization as _serialization

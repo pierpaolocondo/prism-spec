@@ -1,5 +1,5 @@
 from prism.modeling import Model
-from prism.modeling.lines import measurements as line_measurements
+from prism.modeling.astro.lines import measurements as line_measurements
 from line_helpers import make_group
 import pytest
 import os
@@ -11,18 +11,13 @@ import astropy.units as u
 from astropy.modeling import models
 
 import prism
-from prism.modeling import (
-    LineResult,
-    measure_line,
-    sample_line_measurements,
-    select_line,
-)
+from prism.modeling.astro import LineResult, measure_line, sample_line_measurements, select_line
 from prism.modeling.fitting import TRF
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.fitting.uncertainty import covar_attach
 from prism.modeling.io import load_model
-from prism.modeling.lines.measurements import _draw_selection_samples
-from prism.modeling.models import get_components
+from prism.modeling.astro.lines.measurements import _draw_selection_samples
+from prism.modeling import get_components
 
 
 def _build_selection_model():
@@ -148,7 +143,7 @@ def test_line_selection_and_measurement_workflow():
     assert measurements.flux.value > 0.0
     assert 4860.0 < measurements.peak_position.value < 4864.0
     assert np.isfinite(measurements.fw10m.value)
-    assert prism.modeling.select_line is select_line
+    assert prism.modeling.astro.select_line is select_line
     assert line_measurements.select_line is select_line
 
     component = select_line(model, 'Hb4861', components='hb_broad')

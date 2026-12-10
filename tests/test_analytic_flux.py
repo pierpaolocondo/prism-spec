@@ -1,4 +1,4 @@
-from prism.modeling.lines.measurements import lines
+from prism.modeling.astro.lines.measurements import lines
 """Total integrals, physical gradients and their result-aware propagation."""
 import copy
 import numpy as np
@@ -6,9 +6,10 @@ import pytest
 from astropy import units as u
 from astropy.table import QTable
 from scipy.integrate import quad
-from prism.modeling import LineSet, Component, select_line
-from prism.modeling.lines import GaussianLines, LorentzianLines, VoigtLines
-from prism.modeling.lines.profiles import GaussianProfile, LorentzianProfile, VoigtProfile
+from prism.modeling.astro import LineSet, select_line
+from prism.modeling import Component
+from prism.modeling.astro.lines import GaussianLines, LorentzianLines, VoigtLines
+from prism.modeling.astro.lines.profiles import GaussianProfile, LorentzianProfile, VoigtProfile
 from prism.modeling.fitting import TRF, Dataset, FitResult
 from prism.modeling.fitting.uncertainty import BootstrapResult, bootstrap
 from prism.modeling.io import load_params, load_model

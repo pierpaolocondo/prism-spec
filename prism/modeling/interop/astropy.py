@@ -10,10 +10,10 @@ from astropy.modeling import CompoundModel
 from ..display import *
 from ..display import _format_value, _format_unit
 from ..composition import _is_compound
-from ..models.components import ModelComponents
+from ..components import ModelComponents
 from ..display import __all__ as _display_exports
 
-__all__ = ['install_model_io_methods', 'install_pipe_patch', 'tie', 'enable_model_display', 'disable_model_display', *_display_exports]
+__all__ = ['install_model_io_methods', 'tie', 'enable_model_display', 'disable_model_display', *_display_exports]
 _PATCHED = False
 _ORIGINAL_METHODS = {}
 _MISSING = object()
@@ -283,17 +283,12 @@ def _from_astropy(model, cls):
     """Convert supported Astropy expression trees into native Prism nodes."""
     from astropy.modeling import Model as AstropyModel
     from ..composition import _OPERATIONS
-    from ..operators.matop import LinearOperatorModel
     if isinstance(model, cls):
         return model
-    if isinstance(model, LinearOperatorModel):
-        raise TypeError('Apply a linear operator with source | operator.')
     if isinstance(model, CompoundModel):
         if model.op in _OPERATIONS:
             return cls(op=model.op, left=cls.from_astropy(model.left),
                        right=cls.from_astropy(model.right), name=model.name)
-        if model.op == '|' and isinstance(model.right, LinearOperatorModel):
-            return cls(op='|', left=cls.from_astropy(model.left), right=model.right, name=model.name)
         raise ValueError(f'Unsupported Astropy composition: {model.op!r}.')
     if not isinstance(model, AstropyModel) or model.n_outputs != 1 or model.n_inputs not in (1, 2):
         raise TypeError('Adapt a one-output Astropy model with one or two inputs.')
@@ -337,90 +332,6 @@ def install_model_io_methods():
 
     AstropyModel.covariance = property(_model_covariance_getter, _model_covariance_setter)
     AstropyModel._prism_io_installed = True
-
-
-
-_ORIGINAL_EVALUATE = None
-_ORIGINAL_STATIC_EVALUATE = None
-_ORIGINAL_FIT_DERIV = None
-
-
-def install_pipe_patch():
-    """Install Prism's opt-in ``CompoundModel`` pipe patch exactly once."""
-    from ..operators.matop import LinearOperatorModel, is_linear_operator_pipe
-
-    global _ORIGINAL_EVALUATE, _ORIGINAL_STATIC_EVALUATE, _ORIGINAL_FIT_DERIV
-
-    if getattr(CompoundModel, '_prism_linear_operator_patch', False):
-        return
-
-    _ORIGINAL_EVALUATE = CompoundModel._evaluate
-    _ORIGINAL_STATIC_EVALUATE = CompoundModel.evaluate
-    _ORIGINAL_FIT_DERIV = CompoundModel.fit_deriv
-
-    def _patched_evaluate(self, *args, **kw):
-        if is_linear_operator_pipe(self):
-            left_inputs = args[: self.left.n_inputs]
-            leftval = self.left(*left_inputs, **kw) if not isinstance(self.right, LinearOperatorModel) or self.right._input_matches(left_inputs[0]) else None
-            right_params = []
-            for name in self.right.param_names:
-                parameter = getattr(self.right, name)
-                right_params.append(parameter.quantity if parameter.unit is not None else parameter.value)
-            return self.right._prism_pipe_evaluate(
-                leftval,
-                left_inputs,
-                right_params,
-                left_model=self.left,
-                **kw,
-            )
-        return _ORIGINAL_EVALUATE(self, *args, **kw)
-
-    def _patched_static_evaluate(self, *args, **kw):
-        if is_linear_operator_pipe(self):
-            args, kw = self._get_kwarg_model_parameters_as_positional(args, kw)
-            left_inputs = self._get_left_inputs_from_args(args)
-            left_params = self._get_left_params_from_args(args)
-            leftval = self.left.evaluate(*left_inputs, *left_params) if not isinstance(self.right, LinearOperatorModel) or self.right._input_matches(left_inputs[0]) else None
-            right_params = self._get_right_params_from_args(args)
-            return self.right._prism_pipe_evaluate(
-                leftval,
-                left_inputs,
-                right_params,
-                left_model=self.left,
-                left_params=left_params,
-                **kw,
-            )
-        return _ORIGINAL_STATIC_EVALUATE(self, *args, **kw)
-
-    @property
-    def _patched_fit_deriv(self):
-        if is_linear_operator_pipe(self):
-            if self.left.fit_deriv is None:
-                return None
-
-            def _calc(*args, **kwargs):
-                args, kwargs = self._get_kwarg_model_parameters_as_positional(args, kwargs)
-                left_inputs = self._get_left_inputs_from_args(args)
-                left_params = self._get_left_params_from_args(args)
-                right_params = self._get_right_params_from_args(args)
-                left_deriv = self.left.fit_deriv(*left_inputs, *left_params) if not isinstance(self.right, LinearOperatorModel) or self.right._input_matches(left_inputs[0]) else None
-                return self.right._prism_pipe_fit_deriv(
-                    left_deriv,
-                    left_inputs,
-                    left_params,
-                    right_params,
-                    self.left,
-                )
-
-            return _calc
-
-        return _ORIGINAL_FIT_DERIV.fget(self)
-
-    CompoundModel._evaluate = _patched_evaluate
-    CompoundModel.evaluate = _patched_static_evaluate
-    CompoundModel.fit_deriv = _patched_fit_deriv
-    CompoundModel._prism_linear_operator_patch = True
-
 
 
 

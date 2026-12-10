@@ -1,4 +1,4 @@
-"""Lossless FITS storage for fixed discretized linear operators.
+"""Lossless FITS storage for fixed responses.
 
 This Prism format stores a CSR matrix and explicit coordinate grids. Matrix
 entries act on sampled values; no probability normalization is implied.
@@ -10,7 +10,6 @@ import tempfile
 import json
 import numpy as np
 from scipy.sparse import csr_matrix
-from astropy import units as u
 from astropy.io import fits
 
 
@@ -28,34 +27,36 @@ def _atomic_write(hdus, filename, overwrite=False):
 
 
 def _operator_state(operator):
-    from .matop import LinearOperatorModel
-    from .instrument import SpectralResponse
-    if type(operator) not in (LinearOperatorModel, SpectralResponse):
-        raise ValueError('Only fixed built-in operators can be stored as matrices; parameter-dependent/custom classes require an explicit reconstruction rule.')
-    state = dict(kind='spectral' if type(operator) is SpectralResponse else 'linear',
-                 name=operator.name, flexible=bool(operator.flexible))
-    if state['kind'] == 'spectral':
-        # Keep the on-disk state key stable so saved response fingerprints remain valid.
-        state.update(z=float(operator.redshift), renormalize=bool(operator.renormalize))
-    return state
+    from .response import Response
+    if not isinstance(operator, Response):
+        raise ValueError('Only a Response can be stored as a matrix; other operators require an explicit reconstruction rule.')
+    return dict(kind='response', name=operator.name)
 
 
-def _restore_operator(matrix, x, xout, state):
-    from .matop import LinearOperatorModel
-    from .instrument import SpectralResponse
-    if state['kind'] == 'linear':
-        return LinearOperatorModel(matrix, x=x, xout=xout, name=state['name'], flexible=state['flexible'])
-    if state['kind'] == 'spectral':
-        if xout is not None and (x is None or not np.array_equal(xout, x)):
-            raise ValueError('A spectral response requires the same native input/output grid.')
-        return SpectralResponse(response_matrix=matrix, wave=x, redshift=state['z'],
-                                renormalize=state['renormalize'], flexible=state['flexible'], name=state['name'])
-    raise ValueError(f"Unknown fixed operator type: {state['kind']!r}.")
+def _check_persistable(operator):
+    """Responses are stored as matrices; other operators need a saved recipe."""
+    from .convolution import _FourierConvolution
+    from .native import _Operator
+    from .response import Response
+    from ..astro.kinematics import _Shift
+    if isinstance(operator, _Operator) and not isinstance(operator, (Response, _FourierConvolution, _Shift)):
+        raise ValueError(f'{type(operator).__name__} has no explicit reconstruction rule and cannot be saved.')
 
 
-def _operator_digest(operator):
-    """Fingerprint coefficients, grids, units and evaluation options."""
-    state = _operator_state(operator)
+def _legacy_state(recipe):
+    """Fingerprint state of a session saved by SpectralResponse (before Response)."""
+    return dict(kind='spectral', flexible=bool(recipe.get('flexible', True)),
+                z=float(recipe.get('redshift', recipe.get('z', 0.))),
+                renormalize=bool(recipe.get('renormalize', False)))
+
+
+def _operator_digest(operator, state=None):
+    """Fingerprint coefficients and grids.
+
+    ``state`` is the stored state of a legacy file, whose fingerprint also
+    covered the evaluation options of the former operator classes.
+    """
+    state = dict(_operator_state(operator) if state is None else state)
     state.pop('name', None)
     digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode())
     matrix = csr_matrix(operator.matrix)
@@ -64,12 +65,19 @@ def _operator_digest(operator):
         dtype = '<f8' if array.dtype.kind == 'f' else '<i8'
         digest.update(np.asarray(array, dtype=dtype).tobytes())
     for grid in [operator.x, operator.xout]:
-        if grid is None:
-            digest.update(b'none')
-        else:
-            digest.update(str(getattr(grid, 'unit', '')).encode())
-            digest.update(np.asarray(grid, dtype='<f8').tobytes())
+        digest.update(b'')   # legacy unit marker: numeric grids
+        digest.update(np.asarray(grid, dtype='<f8').tobytes())
     return digest.hexdigest()
+
+
+def _load_operator(filename):
+    """Response and fingerprint of a saved operator file, legacy kinds included."""
+    from .response import Response
+    matrix, x, xout, state = _read_operator(filename)
+    if state.get('renormalize'):
+        raise ValueError('Renormalized legacy responses are no longer supported; rebuild the response.')
+    operator = Response(matrix, x, xout, name=state.get('name', 'rsp'))
+    return operator, _operator_digest(operator, state)
 
 
 def _write_operator(operator, filename, overwrite=False):
@@ -88,19 +96,16 @@ def _write_operator(operator, filename, overwrite=False):
             fits.ImageHDU(matrix.data, name='DATA'),
             fits.ImageHDU(matrix.indices.astype(np.int64), name='INDICES'),
             fits.ImageHDU(matrix.indptr.astype(np.int64), name='INDPTR')]
-    same = operator.x is not None and operator.xout is not None and np.array_equal(operator.x, operator.xout)
-    same = same and getattr(operator.x, 'unit', None) == getattr(operator.xout, 'unit', None)
+    same = np.array_equal(operator.x, operator.xout)
     hdus[0].header['SAMEGRID'] = same
     for name, grid in [('X', operator.x), ('XOUT', None if same else operator.xout)]:
         if grid is not None:
-            hdu = fits.ImageHDU(np.asarray(grid), name=name)
-            if hasattr(grid, 'unit'):
-                hdu.header['BUNIT'] = grid.unit.to_string('fits')
-            hdus.append(hdu)
+            hdus.append(fits.ImageHDU(np.asarray(grid), name=name))
     _atomic_write(hdus, filename, overwrite)
 
 
 def _read_operator(filename):
+    """Matrix, numeric grids and stored state; units of legacy grids are dropped."""
     with fits.open(filename) as hdus:
         header = hdus[0].header
         if header.get('FORMAT') != 'PRISMLIN' or header.get('VERSION') != 1 or header.get('ACTION') != 'SAMPLES':
@@ -118,10 +123,10 @@ def _read_operator(filename):
         def grid(name):
             if name not in hdus:
                 return None
-            values = np.array(hdus[name].data, dtype=float)
-            unit = hdus[name].header.get('BUNIT')
-            return values if unit is None else values*u.Unit(unit)
+            return np.array(hdus[name].data, dtype=float)
         x = grid('X')
         xout = x if header['SAMEGRID'] else grid('XOUT')
         state = json.loads(header['STATE'])
-    return _restore_operator(matrix, x, xout, state)
+    if x is None:
+        raise ValueError('The operator file has no model grid.')
+    return matrix, x, (x if xout is None else xout), state

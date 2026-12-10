@@ -10,11 +10,7 @@ from astropy.modeling.powerlaws import ExponentialCutoffPowerLaw1D, PowerLaw1D
 from prism.modeling.fitting import TRF
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.models import BSpline, FixedTemplate
-from prism.modeling.operators.instrument import (
-    InstrumentResponse,
-    SpectralResponse,
-    _crop_response_matrix,
-)
+from prism.modeling import Response
 
 
 def _build_tied_double_gaussian(offset=-120.0, fwhm=700.0):
@@ -86,13 +82,13 @@ def test_cutoff_powerlaw_supports_quantity_evaluation_and_fitting():
 
 
 
+def _response(wave):
+    return Response.gaussian(wave, 2.0)
+
+
 def test_scipytrf_tied_pipe_warns_and_converges():
     x = np.linspace(4990.0, 5020.0, 128)
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(x, fwhm=2.0),
-        wave=x,
-        flexible=False,
-    )
+    rsp = _response(x)
     truth = _tie_double_gaussian(_build_tied_double_gaussian(offset=-75.0, fwhm=510.0)) | rsp
     y = truth(x)
     model = _tie_double_gaussian(_build_tied_double_gaussian()) | rsp
@@ -105,34 +101,30 @@ def test_scipytrf_tied_pipe_warns_and_converges():
     assert np.allclose(fitted.predict(x), y, rtol=1e-5, atol=1e-5)
 
 
-def test_crop_response_accepts_same_sampling_with_small_zero_point_offset():
-    matrix_wave = 4700.40576171875 + 1.25 * np.arange(32)
-    matrix = np.eye(len(matrix_wave))
-    target_wave = matrix_wave[8:24] - 0.13232421875
+def test_calibration_accepts_same_sampling_with_small_zero_point_offset(tmp_path):
+    grid = 4700.40576171875 + 1.25 * np.arange(32)
+    filename = tmp_path / 'identity.fits'
+    Response(np.eye(len(grid)), grid).save(filename)
+    requested = grid[8:24] - 0.13232421875
 
-    cropped = _crop_response_matrix(matrix, matrix_wave, target_wave, renormalize=False)
+    rsp = Response.from_fits(filename, x=requested)
 
-    assert cropped.shape == (len(target_wave), len(target_wave))
-    assert np.allclose(cropped.toarray(), np.eye(len(target_wave)))
-
-
-def test_crop_response_rejects_target_grid_that_collapses_bins():
-    matrix_wave = 4700.40576171875 + 1.25 * np.arange(16)
-    matrix = np.eye(len(matrix_wave))
-    target_wave = matrix_wave[4] + 0.4 * np.arange(8)
-
-    with pytest.raises(ValueError, match="strictly increasing subset"):
-        _crop_response_matrix(matrix, matrix_wave, target_wave, renormalize=False)
+    np.testing.assert_array_equal(rsp.matrix.toarray(), np.eye(len(rsp.x)))
+    np.testing.assert_allclose(rsp(np.arange(len(rsp.x), dtype=float)), np.arange(len(rsp.x)))
 
 
-@pytest.mark.usefixtures('astropy_extensions')
-def test_spectral_response_subset_evaluation_matches_full_grid_result():
+def test_calibration_rejects_points_that_collapse_bins(tmp_path):
+    grid = 4700.40576171875 + 1.25 * np.arange(16)
+    filename = tmp_path / 'identity.fits'
+    Response(np.eye(len(grid)), grid).save(filename)
+
+    with pytest.raises(ValueError, match="distinct, increasing"):
+        Response.from_fits(filename, x=grid[4] + 0.4 * np.arange(8))
+
+
+def test_response_subset_evaluation_matches_full_grid_result():
     wave = np.linspace(4990.0, 5020.0, 256)
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.0),
-        wave=wave,
-    )
-    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | rsp
+    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | _response(wave)
 
     full = model(wave)
     subset_wave = wave[48:192]
@@ -140,14 +132,9 @@ def test_spectral_response_subset_evaluation_matches_full_grid_result():
     assert np.allclose(model(subset_wave), full[48:192], rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.usefixtures('astropy_extensions')
-def test_spectral_response_off_grid_evaluation_interpolates_and_zero_pads():
+def test_response_off_grid_evaluation_interpolates_and_zero_pads():
     wave = np.linspace(4990.0, 5020.0, 256)
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.0),
-        wave=wave,
-    )
-    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | rsp
+    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | _response(wave)
 
     full = model(wave)
     step = wave[1] - wave[0]
@@ -160,49 +147,19 @@ def test_spectral_response_off_grid_evaluation_interpolates_and_zero_pads():
     assert evaluated[-1] == 0.0
 
 
-@pytest.mark.usefixtures('astropy_extensions')
-def test_spectral_response_flexible_false_still_rejects_grid_mismatch():
+def test_response_same_grid_uses_the_stored_matrix():
     wave = np.linspace(4990.0, 5020.0, 128)
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.0),
-        wave=wave,
-        flexible=False,
-    )
-    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | rsp
-
-    with pytest.raises(ValueError, match="Operator output grid"):
-        model(wave[16:96])
+    rsp = _response(wave)
+    assert rsp._prepare_grid(wave)._action is rsp.matrix
+    assert rsp._prepare_grid(wave[::2])._action is not rsp.matrix
 
 
-
-
-def test_spectral_response_same_grid_skips_flexible_resampling(monkeypatch):
-    wave = np.linspace(4990.0, 5020.0, 128)
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.0),
-        wave=wave,
-    )
-    model = make_line(amplitude=3.0, position=5007.0, fwhm=350.0 * u.km / u.s) | rsp
-
-    def _fail(*args, **kwargs):
-        raise AssertionError("same-grid evaluation should not enter the flexible resampling path")
-
-    monkeypatch.setattr(rsp, "_get_interp_cache", _fail)
-    values = model(wave)
-
-    assert values.shape == wave.shape
-
-
-@pytest.mark.usefixtures('astropy_extensions')
 @pytest.mark.parametrize("fitter_cls", [TRF])
-def test_spectral_response_off_grid_fit_converges(fitter_cls):
+def test_response_off_grid_fit_converges(fitter_cls):
     wave = np.linspace(4990.0, 5020.0, 160)
     step = wave[1] - wave[0]
     fit_wave = wave[12:148] + 0.23 * step
-    rsp = SpectralResponse(
-        instrument=InstrumentResponse.from_fixed_fwhm(wave, fwhm=2.0),
-        wave=wave,
-    )
+    rsp = _response(wave)
 
     truth = make_line(amplitude=3.0, position=5007.0, fwhm=320.0 * u.km / u.s) | rsp
     y = truth(fit_wave)

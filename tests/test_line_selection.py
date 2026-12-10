@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.modeling.models import Const1D
-from prism.modeling.lines.measurements import select_line
-from prism.modeling.lines import profiles
+from prism.modeling.astro.lines.measurements import select_line
+from prism.modeling.astro.lines import profiles
 
 
 def make_line(name='narrow', amplitude=2., fwhm=200.):

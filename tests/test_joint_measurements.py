@@ -6,8 +6,9 @@ from astropy.constants import c
 from scipy.sparse import eye
 from numpy.testing import assert_allclose, assert_array_equal
 
-from prism.modeling import Component, select_line, LinearOperatorModel
-from prism.modeling.lines import GaussianLines
+from prism.modeling import Component, Response
+from prism.modeling.astro import select_line
+from prism.modeling.astro.lines import GaussianLines
 from prism.modeling.fitting import Dataset, FitResult, TRF, SherpaLM, HAS_SHERPA
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
@@ -37,7 +38,7 @@ def setup(engine):
     red_profile = np.exp(-.5*((red_x-5000.)/sigma)**2)
     blue = Dataset(blue_x, 10.*blue_profile, yerr=np.full(blue_x.size, 3.))
     red = Dataset(red_x, 5.+15.*red_profile, yerr=np.ones(red_x.size),
-                  response=LinearOperatorModel(eye(red_x.size), x=red_x))
+                  response=Response(eye(red_x.size), red_x))
     result = engine(covariance=True).jointfit({'blue': (first, blue), 'red': (continuum+second, red)})
     # Independent weighted design in the two free drivers A and C.
     design = np.vstack([np.column_stack([blue_profile, np.zeros_like(blue_x)])/3.,
@@ -104,7 +105,7 @@ def test_equivalent_width_honors_continuum_choice_with_global_covariance():
 
 
 def test_ew_delta_method_retains_cross_observation_drivers():
-    from prism.modeling.lines.measurements import lines
+    from prism.modeling.astro.lines.measurements import lines
     result,covariance,sigma,_=setup(TRF)
     factor=sigma*np.sqrt(2*np.pi)
     gradient=np.array([factor/5.,-factor*10./25.])

@@ -1,11 +1,11 @@
-from prism.modeling.lines.measurements import lines
+from prism.modeling.astro.lines.measurements import lines
 """Independent integrals, velocity derivatives and graph contracts for flux scales."""
 import numpy as np
 import pytest
 from astropy import units as u
 from scipy.integrate import quad
-from prism.modeling import select_line
-from prism.modeling.lines import GaussianLines, LorentzianLines, VoigtLines, LineSet
+from prism.modeling.astro import select_line
+from prism.modeling.astro.lines import GaussianLines, LorentzianLines, VoigtLines, LineSet
 from prism.modeling.fitting import TRF
 from prism.modeling.io import load_model
 
@@ -97,10 +97,10 @@ def test_flux_does_not_change_generic_lineset_contract():
 
 @pytest.mark.parametrize('factory,widths',CASES)
 def test_response_preserves_intrinsic_flux_and_can_be_saved(factory,widths,tmp_path):
-    from prism.modeling.operators import InstrumentResponse, SpectralResponse
+    from prism.modeling import Response
     x=np.linspace(4900.,5100.,2001)
     source=factory(dict(name=['A'],position=[5000.]*u.AA),flux=9.,name='source',**widths)
-    response=SpectralResponse(instrument=InstrumentResponse.from_fixed_sigma(x,.9),wave=x)
+    response=Response.gaussian(x, .9*2.3548200450309493)
     expression=source|response
     np.testing.assert_allclose(expression(x),response(source(x)),rtol=1e-13)
     widths_bin=np.full(len(x),x[1]-x[0])

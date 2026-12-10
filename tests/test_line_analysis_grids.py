@@ -3,8 +3,8 @@ from line_helpers import make_line
 import numpy as np
 import pytest
 from astropy import units as u
-from prism.modeling.lines import profiles
-from prism.modeling.lines.measurements import select_line
+from prism.modeling.astro.lines import profiles
+from prism.modeling.astro.lines.measurements import select_line
 
 
 def test_gaussian_moments_and_descending_quantity_grid():

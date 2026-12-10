@@ -10,9 +10,10 @@ from astropy.modeling.models import Linear1D, Planar2D
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy.sparse import eye
 
-from prism.modeling import Component, Model, LinearOperatorModel
+from prism.modeling import Component, Model, Response
 from prism.modeling.fitting import Dataset, FitResult, TRF, SherpaLM, HAS_SHERPA
-from prism.modeling.operators import InstrumentResponse, SpectralResponse
+from operator_helpers import Gain as _Gain
+from prism.modeling import Response
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
     not HAS_SHERPA, reason='Sherpa unavailable'))]
@@ -38,7 +39,7 @@ def data(x, intercept=3., slope=.7, gain=1.):
     valid = np.ones(x.size, dtype=bool)
     valid[7] = False
     return Dataset(x, values, yerr=np.full(x.size, .1), weights=weights,
-                   mask=valid, response=LinearOperatorModel(gain*eye(len(x)), x=x))
+                   mask=valid, response=Response(gain*eye(len(x)), x))
 
 
 @pytest.mark.parametrize('engine', ENGINES)
@@ -105,7 +106,7 @@ def test_save_load_reuse_complete_graph(engine, shared, tmp_path):
 def test_single_result_roundtrip_preserves_source_response_boundary(explicit_pipe, tmp_path):
     x = np.linspace(-1., 2., 41)
     source = Model.from_astropy(Linear1D(.1, 1.))
-    response = LinearOperatorModel(2.*eye(len(x)), x=x)
+    response = Response(2.*eye(len(x)), x)
     observed = Dataset(x, 2.*(3.+.7*x), response=None if explicit_pipe else response)
     if explicit_pipe:
         source = source | response
@@ -158,12 +159,12 @@ def test_fitted_response_transform_and_cross_links_roundtrip(tmp_path):
 
 
 def test_builtin_lines_and_no_covariance_roundtrip_without_definitions(tmp_path):
-    from prism.modeling.lines import GaussianLines
+    from prism.modeling.astro.lines import GaussianLines
     table = {'name': ['line'], 'position': np.array([5000.])*u.AA}
     model = GaussianLines(table, amplitude=1., fwhm=150., name='narrow', normalization='amplitude')
     model.offset.fixed = model.fwhm.fixed = True
     x = np.linspace(4990., 5010., 101)
-    response = SpectralResponse(instrument=InstrumentResponse.from_fixed_fwhm(x, .5), wave=x)
+    response = Response.gaussian(x, .5)
     result = TRF(covariance=False)(model, Dataset(x, Dataset(x, np.zeros(x.size), response=response).predict(model)*3., response=response))
     filename = tmp_path/'lines.fits'
     result.save(filename)
@@ -233,8 +234,8 @@ def test_actual_filter_selection_is_retained_for_reuse(engine, joint, tmp_path):
 def test_equal_response_content_preserves_independent_names_and_shared_identity(tmp_path):
     x = np.linspace(-1., 1., 41)
     model = component()
-    first = LinearOperatorModel(eye(len(x)), x=x, name='first')
-    second = LinearOperatorModel(eye(len(x)), x=x, name='second')
+    first = Response(eye(len(x)), x, name='first')
+    second = Response(eye(len(x)), x, name='second')
     result = TRF().jointfit({'one': (model, Dataset(x, 3.+.7*x, response=first)),
         'two': (model, Dataset(x, 3.+.7*x, response=second)),
         'three': (model, Dataset(x, 3.+.7*x, response=first))})
@@ -303,10 +304,8 @@ def test_valid_checksums_do_not_hide_wrong_covariance_order(tmp_path):
 
 def test_parameterized_operator_without_reconstruction_rule_is_not_dropped(tmp_path):
     from astropy.modeling import Parameter
-    class Gain(LinearOperatorModel):
-        gain = Parameter(default=1.)
-        def get_matrix(self, x, gain):
-            return gain*self.matrix
+    def Gain(matrix, x, name='gain'):
+        return _Gain(matrix, x, gain=1., bounds=(None, None), name=name)
     x = np.linspace(-1., 1., 41)
     model = component()
     model.intercept.fixed = model.slope.fixed = True

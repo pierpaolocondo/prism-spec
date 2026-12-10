@@ -8,12 +8,12 @@ from astropy.wcs import WCS
 from astropy.modeling.models import Linear1D
 from astropy import units as u
 from scipy.sparse import diags
-from prism.modeling import Model,Component
-from prism.modeling.models import BSpline,FixedTemplate
-from prism.modeling.lines import GaussianLines
+from prism.modeling import Model, Component
+from prism.modeling.models import BSpline, FixedTemplate
+from prism.modeling.astro.lines import GaussianLines
 from prism.modeling.fitting import TRF,MultiFitResult
 from prism.modeling.io import load_params,load_model
-from prism.modeling.operators import LinearOperatorModel
+from prism.modeling import Response
 
 
 def fitted():
@@ -63,7 +63,7 @@ def empirical():
  line=GaussianLines(dict(name=['A','B'],position=[5000,6500]*u.AA),flux=10,fwhm=220,name='lines',redshift=.01)
  line.flux_b.link=.3*line.flux_a
  matrix=diags([.2,.6,.2],[-1,0,1],shape=(len(x),len(x)),format='csr')
- model=source+(line|LinearOperatorModel(matrix,x=x,name='lsf'))
+ model=source+(line|Response(matrix, x,name='lsf'))
  result=MultiFitResult((2,2),model.param_names,model,x=x,axis=0)
  for name in model.param_names:result._params[name][:]=getattr(model,name).value*(1+np.arange(4)*.02)
  result._success[:]=True;result._messages[:]='Converged — Δχ² stable'

@@ -18,7 +18,7 @@ from .results import LineResult, MultiLineMeasurements
 from .sampling import (
     sample_line_measurements, _selection_parameter_specs, _draw_selection_samples,
 )
-from ...metrics import Metric
+from ....metrics import Metric
 __all__ = [
     'LineResult',
     'Metric',

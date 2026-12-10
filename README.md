@@ -130,7 +130,7 @@ Here is an oxygen doublet combined with an Astropy power-law continuum:
 from astropy import units as u
 from astropy.modeling.models import PowerLaw1D
 from prism.modeling import Model
-from prism.modeling.lines import GaussianLines
+from prism.modeling.astro import GaussianLines
 
 transitions = {
     "name": ["OIII", "OIII"],
@@ -155,7 +155,7 @@ own profile with `LineSet`, load external transition tables, or start
 from the bundled line lists.
 
 Explore [Line Components](examples/Line%20Components.ipynb)
-or the [line modeling guide](prism/modeling/lines/README.md).
+or the [line modeling guide](prism/modeling/astro/lines/README.md).
 
 ### Keep the source and instrument separate
 
@@ -166,12 +166,9 @@ Prism lets you model the intrinsic source and instrumental response
 separately, combining them only when comparing the model with the data.
 
 ```python
-from prism.modeling.operators import InstrumentResponse, SpectralResponse
+from prism.modeling import Response
 
-response = SpectralResponse(
-    instrument=InstrumentResponse.from_fixed_fwhm(wave, 2.0),
-    wave=wave,
-)
+response = Response.gaussian(wave, fwhm=2.0)
 
 observed_model = model | response
 ```
@@ -199,7 +196,7 @@ Prism lets you select the feature of interest, measure its properties,
 and propagate correlated parameter uncertainties.
 
 ```python
-from prism.modeling import select_line
+from prism.modeling.astro import select_line
 
 result = TRF()(model=model, x=x, y=y, yerr=yerr)
 
@@ -207,7 +204,7 @@ line = select_line(
     result, "OIII", components="narrow", position=5006.8 * u.AA
 )
 
-measured = line.measure()
+measured = line.measure()          # equivalently measure_line(line)
 
 uncertainty = line.sample(
     n_samples=200, method="covariance", random_state=41
@@ -226,7 +223,7 @@ provide an alternative route to uncertainty estimation.
 
 Explore
 [Blended Line Analysis](examples/Blended%20Line%20Analysis.ipynb)
-or the [measurement guide](prism/modeling/lines/measurements/README.md).
+or the [measurement guide](prism/modeling/astro/lines/measurements/README.md).
 
 ### One spectrum, then a whole cube
 
@@ -302,8 +299,8 @@ prerequisites, and execution notes.
 
 Additional documentation is available for
 [fitting](prism/modeling/fitting/README.md),
-[line models](prism/modeling/lines/README.md), and
-[line measurements](prism/modeling/lines/measurements/README.md).
+[line models](prism/modeling/astro/lines/README.md), and
+[line measurements](prism/modeling/astro/lines/measurements/README.md).
 
 ## What's next?
 

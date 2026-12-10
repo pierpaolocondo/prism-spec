@@ -6,9 +6,10 @@ from astropy.modeling import Parameter
 from astropy.modeling.models import Linear1D
 from scipy.sparse import csr_matrix, eye
 
-from prism.modeling import Component, Model, LinearOperatorModel
+from prism.modeling import Component, Model, Response
 from prism.modeling.fitting import Dataset, FitResult, TRF, SherpaLM, HAS_SHERPA
-from prism.modeling.operators import SpectralResponse
+from operator_helpers import Gain as _Gain
+from prism.modeling import Response
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
     not HAS_SHERPA, reason='Sherpa unavailable'))]
@@ -71,10 +72,8 @@ def test_values_only_mutation_and_independent_snapshot(engine, native, inplace):
         result.covariance[0, 0] = 0.
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=1.)
-    def get_matrix(self, x, gain):
-        return gain*self.matrix
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=1., bounds=(None, None), name=name)
 
 
 @pytest.mark.parametrize('engine', ENGINES)
@@ -101,7 +100,7 @@ def test_predict_alternative_grid_folds_native_source_before_interpolating(engin
     # Deliberately non-diagonal: evaluating the source on plotting coordinates
     # before folding would give a different prediction or incompatible shapes.
     matrix = np.diag(np.full(native.size, .7)) + np.diag(np.full(native.size-1, .3), 1)
-    response = SpectralResponse(response_matrix=csr_matrix(matrix), wave=native)
+    response = Response(csr_matrix(matrix), native)
     original = native[2:-2:2]+.003
     design = np.column_stack([np.interp(original, native, matrix@np.ones_like(native)),
                               np.interp(original, native, matrix@native)])
@@ -135,15 +134,6 @@ def test_prediction_without_response_has_no_window_and_preserves_quantity():
         data.predict(model, np.ones((2, 2)))
 
 
-def test_strict_response_still_rejects_alternative_grid():
-    x = np.linspace(-2., 2., 41)
-    response = SpectralResponse(response_matrix=eye(len(x)), wave=x, flexible=False)
-    data = Dataset(x, 3.+.7*x, response=response)
-    result = TRF()(source(), data)
-    with pytest.raises(ValueError, match='grid'):
-        result.predict(x+.001)
-
-
 @pytest.mark.parametrize('engine', ENGINES)
 def test_default_preserves_model_and_batch_rejects_inplace(engine):
     x = np.arange(5.)
@@ -175,8 +165,8 @@ def test_source_response_links_keep_complete_evaluation_context(engine, inplace)
 
 
 def test_line_covariance_sampling_uses_result_without_mutating_snapshot():
-    from prism.modeling.lines import GaussianLines
-    from prism.modeling import select_line
+    from prism.modeling.astro.lines import GaussianLines
+    from prism.modeling.astro import select_line
     x = np.linspace(4990., 5010., 401)
     table = {'name': ['line'], 'position': np.array([5000.])*u.AA}
     model = GaussianLines(table, amplitude=1., fwhm=150., name='narrow', normalization='amplitude')

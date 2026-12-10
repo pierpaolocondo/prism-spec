@@ -9,8 +9,8 @@ from astropy.io.misc import yaml as astropy_yaml
 
 from ..composition import Model, _is_compound
 from ..parameters import _Expression, _encode_links, _restore_links
-from ..operators.matop import LinearOperatorModel
-from ..operators.storage import _operator_digest, _operator_state
+from ..operators.response import Response
+from ..operators.storage import _check_persistable, _operator_digest
 from ..io import _operator_files, _write_session, _model_hdu
 from .data import Dataset
 from .extension import _attach_covariance
@@ -37,8 +37,8 @@ def _operators(associations):
         if node is None or id(node) in seen:
             return
         seen.add(id(node))
-        if isinstance(node, LinearOperatorModel):
-            _operator_state(node)
+        _check_persistable(node)
+        if isinstance(node, Response):
             yield node
         elif _is_compound(node):
             yield from visit(node.left)
@@ -78,7 +78,7 @@ def _load_array(hdus, state):
 
 def _session_dumper(resources):
     # Register only on a per-call subclass; model-only serialization is unchanged.
-    from ..models import serialization  # noqa: F401
+    from .. import serialization  # noqa: F401
     class Dumper(astropy_yaml.AstropyDumper):
         declarative_links = True
         result_graph = True
@@ -89,22 +89,18 @@ def _session_dumper(resources):
             state = dict(path=resource['path'], fingerprint=resource['fingerprint'], name=obj.name)
         else:
             # Registered responses retain verified archive recipes.
-            state = dict(recipe=obj.recipe, wave=getattr(obj, '_requested_wave', None),
+            state = dict(recipe=obj.recipe, wave=obj._requested,
                          name=obj.name, fingerprint=_operator_digest(obj))
-            if state['wave'] is None:
-                state['wave'] = obj.x
         return dumper.represent_mapping('!prism.ResultOperator', state)
-    from ..operators.instrument import SpectralResponse
-    for cls in (LinearOperatorModel, SpectralResponse):
-        Dumper.add_representer(cls, operator)
+    Dumper.add_representer(Response, operator)
     return Dumper
 
 
 def _validate_definitions(associations):
     from ..component import _Function
-    from ..models.serialization import _profile_recipe
+    from ..serialization import _profile_recipe
     from ..models.empirical import _Template, _Spline
-    from ..models.continuum import _Balmer
+    from ..astro.agn import _Balmer
     definitions = {}
     for source, data in associations.values():
         for owner in (source, data.response):
@@ -171,7 +167,7 @@ def _save_result(result, filename, overwrite=False):
 
 
 def _session_loader(filename, components):
-    from ..models import serialization  # noqa: F401
+    from .. import serialization  # noqa: F401
     class Loader(astropy_yaml.AstropyLoader):
         pass
     Loader.base_path = Path(filename).resolve().parent
@@ -179,18 +175,17 @@ def _session_loader(filename, components):
     def operator(loader, node):
         state = loader.construct_mapping(node, deep=True)
         if 'path' in state:
+            from ..operators.storage import _load_operator
             path = Path(state['path'])
-            restored = LinearOperatorModel.from_fits(path if path.is_absolute() else loader.base_path/path)
+            restored, fingerprint = _load_operator(path if path.is_absolute() else loader.base_path/path)
+            if fingerprint != state['fingerprint']:
+                raise ValueError('Response content differs from the fitted session.')
         else:
-            from ..operators.instrument import SpectralResponse
+            from ..serialization import _restore_instrument
             recipe = state['recipe']
             if recipe.get('type') != 'instrument':
                 raise ValueError('Unsupported saved response recipe.')
-            restored = SpectralResponse(instrument=recipe['instrument'], wave=state['wave'],
-                redshift=recipe.get('redshift', recipe.get('z', 0.)), flexible=recipe.get('flexible', True),
-                renormalize=recipe.get('renormalize', False), name=state['name'])
-        if _operator_digest(restored) != state['fingerprint']:
-            raise ValueError('Response content differs from the fitted session.')
+            restored = _restore_instrument(recipe, state['wave'], state['name'], state['fingerprint'])
         restored.name = state['name']
         return restored
     Loader.add_constructor('!prism.ResultOperator', operator)

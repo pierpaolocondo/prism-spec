@@ -7,7 +7,8 @@ from astropy.modeling.models import Const1D, Gaussian1D
 from scipy.integrate import trapezoid
 from prism.modeling import Model
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA, FittingWithOutlierRemoval
-from prism.experimental import LMFitter, SeparableTRF
+from prism.experimental import LMFitter
+from prism.modeling.fitting import SeparableTRF
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.fitting.data import _prepare_fit_data
 
@@ -119,6 +120,9 @@ def test_cube_mask_keeps_grid_for_profile_wide_transform(engine,nproc):
 
 @pytest.mark.parametrize('engine',[TRFLSQFitter,LMFitter,SeparableTRF])
 def test_legacy_adapters_share_one_dimensional_mask_contract(engine):
-    x=np.arange(4.);y=np.array([2.,2.,np.nan,2.])
-    fitted=engine()(Const1D(0.),x,y,mask=np.array([True,True,False,True]))
-    assert fitted.amplitude.value==pytest.approx(2.,rel=1e-6)
+    # Gaussian on a constant: non-linear overall, with a linear background for SeparableTRF.
+    x=np.linspace(-3.,3.,13);y=(Gaussian1D(2.,0.2,0.8)+Const1D(0.5))(x)
+    mask=np.ones(x.size,bool);mask[4]=False;y[4]=np.nan    # an invalid sample excluded by the mask
+    fitted=engine()(Gaussian1D(1.,0.,1.)+Const1D(0.),x,y,mask=mask)
+    fitted=getattr(fitted,'model',fitted)       # native fitters return a FitResult
+    assert fitted.parameters==pytest.approx([2.,0.2,0.8,0.5],rel=1e-5)

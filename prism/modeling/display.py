@@ -9,8 +9,8 @@ import numpy as np
 import astropy.units as u
 from .composition import Model as NativeModel, _is_compound
 
-from .models.components import ModelComponents
-from .operators.matop import is_linear_operator_pipe
+from .components import ModelComponents
+from .operators.response import _is_response_pipe
 
 __all__ = [
     'get_model_expression',
@@ -47,7 +47,7 @@ def _model_expression(model, top=True):
         return _component_label(model)
 
     # Prism linear-operator pipe: show as source_expression | name
-    if is_linear_operator_pipe(model):
+    if _is_response_pipe(model):
         op_name = _component_label(model.right)
         source_expr = _model_expression(model.left, top=False)
         if _is_compound(model.left):
@@ -172,7 +172,7 @@ def _iter_rows(model):
     else:
         index_to_name = {}
 
-    from .lines.profiles import GaussianProfile, LorentzianProfile, VoigtProfile
+    from .astro.lines.profiles import GaussianProfile, LorentzianProfile, VoigtProfile
     # Display known numeric profile conventions without changing parameter/link units.
     display_units = {}
     leaves = ModelComponents(model, additive=False)

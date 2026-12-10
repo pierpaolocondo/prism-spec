@@ -28,7 +28,7 @@ sample archive.
 ## From a model or from arrays
 
 ```python
-from prism.modeling.lines.measurements import select_line, profile_metrics
+from prism.modeling.astro.lines.measurements import select_line, profile_metrics
 
 line = select_line(model, 'Hb4861', components=['narrow', 'broad'])
 y = line(x)
@@ -55,7 +55,7 @@ Parameter edits remain live; rebuild the selection after replacing components or
 changing the compiled line-table layout. Prefer an explicit choice:
 
 ```python
-from prism.modeling.models import get_components
+from prism.modeling import get_components
 
 parts = get_components(model, additive=False)
 line = select_line(model, 'Hb4861', components=[parts['narrow'], parts['broad']])
@@ -162,7 +162,7 @@ A model without uncertainty information cannot supply meaningful samples.
 ## One component, all transitions
 
 ```python
-from prism.modeling.lines.measurements import lines
+from prism.modeling.astro.lines.measurements import lines
 component = lines(result, component="narrow")
 fluxes = component.flux()
 equivalent_widths = component.eqw(continuum="host")
@@ -200,7 +200,7 @@ There is no separate cube-specific implementation of the physics.
 - `results.py`: scalar/spatial results, units and table presentation.
 
 The existing root imports remain supported. Direct imports of the sampler from
-`measurement.py` should use `prism.modeling.lines.measurements` or `sampling.py`.
+`measurement.py` should use `prism.modeling.astro.lines.measurements` or `sampling.py`.
 Luminosities, mass calibrations, extinction assumptions, outflow geometry and
 energetics belong in notebooks or downstream applications.
 

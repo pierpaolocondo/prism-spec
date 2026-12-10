@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 from astropy.modeling.models import Const1D,Gaussian1D
 from scipy.sparse import eye
-from prism.modeling.models.components import get_components
-from prism.modeling.operators import LinearOperatorModel
+from prism.modeling.components import get_components
+from prism.modeling import Model, Response
 
 
 @pytest.mark.parametrize('kind,expected,count',[
@@ -28,7 +28,7 @@ def test_variable_numerator_and_intact_denominator_with_linear_response(fold):
     a,b=Gaussian1D(2,-1,.5),Gaussian1D(1,1,.7)
     c,d=Gaussian1D(.3,0,1),Const1D(1)
     expression=(a-b)/(c+d)
-    if fold:expression=expression|LinearOperatorModel(eye(len(x),format='csr'),x=x)
+    if fold:expression=Model.from_astropy(expression)|Response(eye(len(x),format='csr'), x)
     terms=get_components(expression,additive=True)
     assert len(terms.names)==2
     np.testing.assert_allclose(sum(term(x) for term in terms),expression(x),rtol=1e-14,atol=1e-14)

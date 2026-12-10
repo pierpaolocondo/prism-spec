@@ -49,11 +49,13 @@ def test_adapter_two_dimensional_linked_width_matches_numeric_jacobian():
 
 
 def test_slsqp_adapter_keeps_equality_constraint_capability():
-    from astropy.modeling.models import Linear1D
+    from astropy.modeling.models import Gaussian1D
     from prism.modeling.interop.astropy import SLSQPLSQFitter
-    x = np.linspace(-1, 1, 51)
-    y = 2*x + 3
-    model = Linear1D(0., 1., eqcons=[lambda p, *args: p[0]+p[1]-1.])
-    result = SLSQPLSQFitter()(model, x, y, inplace=False)
-    expected_slope = np.sum((x-1)*(y-1))/np.sum((x-1)**2)
-    np.testing.assert_allclose(result.parameters, [expected_slope, 1-expected_slope], atol=1e-5)
+    x = np.linspace(-3, 3, 61)
+    y = Gaussian1D(2., 0.3, 0.6)(x)
+    constraint = lambda p, *args: p[0] - 4*p[2]        # amplitude = 4 stddev, violated by the data (2 vs 2.4)
+    free = SLSQPLSQFitter()(Gaussian1D(1.5, 0., 0.5), x, y, inplace=False)
+    bound = SLSQPLSQFitter()(Gaussian1D(1.5, 0., 0.5, eqcons=[constraint]), x, y, inplace=False)
+    np.testing.assert_allclose(free.parameters, [2., .3, .6], atol=1e-4)
+    assert abs(constraint(free.parameters)) > 0.3
+    assert abs(constraint(bound.parameters)) < 1e-6

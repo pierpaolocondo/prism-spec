@@ -1,60 +1,22 @@
 """
-prism.modeling.models — native spectral components and Astropy spatial models.
+prism.modeling.models — generic tabulated and empirical components.
 
-Continuum models
-----------------
-``BalmerContinuum``
-    Native F_lambda bound-free continuum below 3646 Å, normalized at its edge.
-
-Standard Astropy power laws enter Prism explicitly through ``Model.from_astropy``.
-
-Empirical models
-----------------
 ``FixedTemplate``
-    Interpolation-based model with no free parameters (amplitude fixed by
-    the input table).
+    Interpolated tabulated curve with no free parameters.
+``Templates``
+    Non-negative linear combination of tabulated spectra, weights w0, w1, ...
 ``BSpline``
     Native B-spline with scalar coefficients and a prepared sparse basis.
+``Tabulated``
+    Spectra on a grid of physical parameters, interpolated between nodes as
+    XSPEC table models; ``Tabulated.from_ogip`` reads OGIP tables.
 
-Spatial models
---------------
-``MoffatPSF``, ``EllipticalMoffatPSF``
-    Circular and elliptical Astropy profiles with fitted FWHM and beta.
-
-AGN factory functions
----------------------
-``nlr()``, ``blr()``, ``fe()``, ``fe_uv()``, ``balmer()``
-    Convenience factories that return pre-configured line-group models for
-    common AGN emission components.
-
-Utilities
----------
-``get_components()`` / ``ModelComponents``
-    Extract and iterate over components of a compound model.
-    Handles linear-operator model nodes transparently.
-``count_free(model)``
-    Count the number of free (unfixed, untied) parameters.
+Astrophysical models (lines, kinematics, stellar populations, AGN) live in
+``prism.modeling.astro``; Astropy models enter through ``Model.from_astropy``.
 """
-from .continuum import *
-from .components import get_components, ModelComponents
-
-from .agn import *
 from .empirical import *
-from .spatial import *
+from .tabulated import *
+from .empirical import __all__ as _empirical
+from .tabulated import __all__ as _tabulated
 
-from ..operators import instrument                               # models.instrument.*
-from ..operators.instrument import InstrumentResponse, SpectralResponse
-
-from ..display import (
-    get_model_expression,
-    format_model_text,
-    format_model_html,
-    format_fit_text,
-    format_fit_html,
-    show_model,
-)
-
-from ..composition import Model
-
-# Explicit YAML hooks for native components and supported external models.
-from . import serialization as _serialization
+__all__ = [*_empirical, *_tabulated]

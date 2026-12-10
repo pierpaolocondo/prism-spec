@@ -3,8 +3,8 @@ import inspect
 import numpy as np
 from astropy import units as u
 
-from ..component import Component, _Function
-from ..composition import Model
+from ...component import Component, _Function
+from ...composition import Model
 
 
 class _LineGroup(_Function):

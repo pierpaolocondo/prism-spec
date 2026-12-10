@@ -4,7 +4,8 @@ import pytest
 from astropy.modeling.models import Gaussian1D, Linear1D
 from prism.modeling import Model
 from prism.modeling.fitting import FitResult, TRF, SherpaLM, HAS_SHERPA
-from prism.experimental import LMFitter, SeparableTRF
+from prism.experimental import LMFitter
+from prism.modeling.fitting import SeparableTRF
 from prism.modeling.interop.astropy import TRFLSQFitter, LinearLSQFitter
 from prism.modeling.fitting.extension import _attach_covariance
 from prism.modeling.fitting.multifit import MultiFitResult
@@ -29,9 +30,11 @@ def seed(model):
 def test_refit_replaces_estimates_and_preserves_input(engine):
     x = np.linspace(-3, 3, 101)
     model = seed(Gaussian1D(1., 0., .8, fixed={'mean': True, 'stddev': True}))
-    fitter = engine(**({'calc_uncertainties': False} if engine is TRFLSQFitter else {'covariance': False}))
-    options = {'linear_params': ['amplitude']} if engine is SeparableTRF else {}
-    fitted = fitter(model, x, 3*np.exp(-.5*(x/.8)**2), inplace=False, **options)
+    options = {'calc_uncertainties': False} if engine is TRFLSQFitter else {'covariance': False}
+    if engine is SeparableTRF:
+        options['linear_params'] = ['amplitude']
+    fitter = engine(**options)
+    fitted = fitter(model, x, 3*np.exp(-.5*(x/.8)**2), inplace=False)
     if isinstance(fitted, FitResult):
         assert fitted.params['amplitude'].value == pytest.approx(3., rel=1e-6)
         assert fitted.covariance is fitter.fit_info.get('param_cov') or np.array_equal(fitted.covariance, fitter.fit_info.get('param_cov'))
@@ -95,6 +98,7 @@ def test_fixed_model_path_clears_prior_estimates(engine):
     x = np.linspace(-3, 3, 21)
     fitted = engine()(model, x, np.zeros_like(x))
     assert fitted.covariance is None
+    fitted = getattr(fitted, 'model', fitted)    # native fitters return a FitResult
     assert getattr(fitted.amplitude, 'std', None) is None
 
 

@@ -15,13 +15,13 @@ from astropy.modeling.models import Gaussian1D
 names = {AstropyModel: ('save', 'to_fits', 'covariance'),
          CompoundModel: ('_evaluate', 'evaluate', 'fit_deriv')}
 original = {(cls, name): getattr(cls, name, None) for cls in names for name in names[cls]}
-from prism.modeling import Model, LinearOperatorModel
+from prism.modeling import Model, Response
 from prism.modeling.fitting import TRF
 from prism.modeling.io import load_model, model_to_fits
-from prism.modeling.interop.astropy import install_model_io_methods, install_pipe_patch
+from prism.modeling.interop.astropy import install_model_io_methods
 x = np.linspace(-3., 3., 81)
 source = Gaussian1D(1., 0., .8, fixed={'mean': True, 'stddev': True})
-response = LinearOperatorModel(np.eye(len(x))*.5, x=x)
+response = Response(np.eye(len(x))*.5, x)
 model = Model.from_astropy(source) | response
 expected = 1.5*np.exp(-.5*(x/.8)**2)
 fitted = TRF(covariance=True)(model, x, expected)
@@ -34,16 +34,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert np.allclose(restored(x), expected)
     model_to_fits(source, Path(directory)/'astropy.fits')
 assert all(getattr(cls, name, None) is value for (cls, name), value in original.items())
-assert not getattr(CompoundModel, '_prism_linear_operator_patch', False)
 assert not getattr(AstropyModel, '_prism_io_installed', False)
 install_model_io_methods()
-install_pipe_patch()
 install_model_io_methods()
-install_pipe_patch()
-legacy = source | response
-assert np.allclose(legacy(x), .5*source(x))
 with tempfile.TemporaryDirectory() as directory:
-    legacy.save(Path(directory)/'legacy.fits')
+    source.save(Path(directory)/'astropy-method.fits')
 '''
     environment = os.environ.copy()
     environment['PYTHONDONTWRITEBYTECODE'] = '1'

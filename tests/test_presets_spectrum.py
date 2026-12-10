@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.table import QTable
-from prism.modeling import lines
+from prism.modeling.astro import lines
 from prism.data import Spectrum
 
 

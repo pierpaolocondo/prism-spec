@@ -6,8 +6,9 @@ from numpy.testing import assert_allclose
 from scipy.sparse import diags, eye
 from astropy.modeling import Parameter
 
-from prism.modeling import Component, LinearOperatorModel
+from prism.modeling import Component, Response
 from prism.modeling.fitting import Dataset, FitResult, HAS_SHERPA, TRF, SherpaLM
+from operator_helpers import Gain as _Gain
 from prism.modeling.fitting.joint import _JointProblem
 
 ENGINES = [TRF, pytest.param(SherpaLM, marks=pytest.mark.skipif(
@@ -33,7 +34,7 @@ def dataset(x, truth, gain, noise=.02):
     valid = np.ones(x.shape, dtype=bool)
     valid[2:4] = False
     y[~valid] = np.nan
-    response = LinearOperatorModel(gain*eye(len(x)), x=x, name='response')
+    response = Response(gain*eye(len(x)), x, name='response')
     return Dataset(x, y, yerr=error, mask=valid, response=response)
 
 
@@ -134,11 +135,8 @@ def test_components_can_be_shared_between_distinct_source_expressions():
     assert result['early'].params['amplitude_1'] is result['later'].params['amplitude_1']
 
 
-class Gain(LinearOperatorModel):
-    gain = Parameter(default=.7, bounds=(.1, 3.))
-
-    def get_matrix(self, x, gain):
-        return self.matrix*float(np.asarray(gain).item())
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=.7, bounds=(.1, 3.), name=name)
 
 
 @pytest.mark.parametrize('engine', ENGINES)
@@ -213,7 +211,7 @@ def test_opaque_ties_keep_their_local_model_context():
 @pytest.mark.parametrize('engine', ENGINES)
 def test_line_profile_recovery_with_distinct_native_response_grids(engine):
     from astropy import units as u
-    from prism.modeling.lines import GaussianLines
+    from prism.modeling.astro.lines import GaussianLines
     table = {'name': ['L'], 'position': [5000.]*u.AA}
     truth = GaussianLines(table, amplitude=3., fwhm=280., offset=45., normalization='amplitude')
     start = GaussianLines(table, amplitude=1., fwhm=500., offset=0.,
@@ -222,7 +220,7 @@ def test_line_profile_recovery_with_distinct_native_response_grids(engine):
     for label, size, coefficients in [('blue', 201, [.2, .6, .2]), ('red', 301, [.3, .4, .3])]:
         native = np.linspace(4975., 5025., size)
         matrix = diags(coefficients, [-1, 0, 1], shape=(size, size), format='csr')
-        response = LinearOperatorModel(matrix, x=native)
+        response = Response(matrix, native)
         x = native[2:-2:2]
         expected = np.interp(x, native, matrix@truth(native))
         associations[label] = (start, Dataset(x, expected, yerr=np.full(x.shape, .02), response=response))

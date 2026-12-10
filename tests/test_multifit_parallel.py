@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from astropy.modeling.models import Gaussian1D
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
-from prism.modeling.operators.instrument import SpectralResponse
+from prism.modeling import Model, Response
 from scipy.sparse import eye
 
 
@@ -15,7 +15,7 @@ def test_parallel_response_links_masks_covariance_and_overrides(backend):
     for name in ('mean_0', 'stddev_0', 'mean_1', 'stddev_1'):
         getattr(source, name).fixed = True
     source.amplitude_1.tied = lambda m: .4*m.amplitude_0
-    model = source | SpectralResponse(response_matrix=eye(len(x), format='csr'), wave=x)
+    model = Model.from_astropy(source) | Response(eye(len(x), format='csr'), x)
     original = model.parameters.copy()
     amplitude = np.linspace(1, 2, 6).reshape(2, 3)
     profile = np.exp(-.5*(x/.6)**2) + .4*np.exp(-.5*((x-1.5)/.9)**2)

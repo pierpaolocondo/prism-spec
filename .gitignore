@@ -194,3 +194,10 @@ To-Do.md
 .vscode
 .vscode/
 *.code-workspace
+
+# Stellar population libraries: not redistributable, see examples/Synthetic Stellar Cube.ipynb
+resources/sps/
+
+# Synthetic cube derived from E-MILES (no redistribution terms): regenerate it with
+# examples/Synthetic Stellar Cube.ipynb
+examples/data/stellarcube.fits

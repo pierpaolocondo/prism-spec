@@ -4,15 +4,15 @@ SciPy and Sherpa are the supported numerical fitting backends. Both use the same
 prepared parameter mapping, model evaluation, residuals and Jacobian.
 
 ```python
-from prism.modeling.fitting import TRF, SherpaLM
+from prism.modeling.fitting import TRF, SherpaLM, SeparableTRF
 from prism.modeling.interop.astropy import TRFLSQFitter
-from prism.experimental import LMFitter, SeparableTRF
+from prism.experimental import LMFitter
 ```
 
 The Astropy adapter retains Astropy models, Quantity handling and spatial 2D
 support. It is deliberately outside the numerical spectral fitter namespace.
-LM and Separable remain development solvers, imported explicitly; they are not
-loaded or exported by the supported fitter package.
+LMFitter remains a development solver, imported explicitly; it is not loaded or
+exported by the supported fitter package.
 
 Batch fitting is organized in `multifit/`: `configuration.py` prepares shared and
 mapped parameter controls, `execution.py` runs independent fits and collects
@@ -52,8 +52,8 @@ order, resolves links and uses the same residual weights.
 Adapters retain model copying, uncertainty-to-weight conventions, optimizer
 options, convergence diagnostics and covariance estimation. In particular,
 Sherpa's current conversion from statistical errors is preserved exactly.
-Input preparation is shared as described below. SeparableTRF retains its
-separate variable-projection calculation.
+Input preparation is shared as described below. SeparableTRF uses the same
+prepared problem, described in "Separable least squares".
 
 SciPy budget controls use call options before constructor options, then the global
 `set_max_evaluations` default. Supported aliases are `max_evaluations`, `max_nfev`,
@@ -201,6 +201,77 @@ iteration. Placing outlier removal inside the restart wrapper would require
 a common scoring policy for fits with different masks and is unsupported.
 Restart dispersion describes optimization stability. Resampling tools remain
 responsible for uncertainty estimates based on simulated observations.
+
+## Separable least squares
+
+`SeparableTRF` applies variable projection (Golub & Pereyra 1973) to a model
+affine in a block of parameters p, f = f0(theta) + D(theta) p. For every trial
+of the other parameters theta, p minimizes the weighted residual exactly:
+
+    p*(theta) = argmin_{lower <= p <= upper} || W D p - W (y - f0) ||
+
+and TRF optimizes only theta. The linear block is `Model.linear_params` by
+default (template weights, spline coefficients, declared amplitudes); pass
+`linear_params=[...]` to choose it, as required for bilinear products. The
+model must stay affine in that block under the current links; this is checked
+once per fit.
+
+- D is the analytic Jacobian block for p, computed with all its columns in one
+  pass; through a convolution all template columns share one batched FFT, and
+  fixed template transforms are cached. Without analytic derivatives D comes
+  from exact differences and the outer Jacobian is numerical.
+- Non-negative blocks use NNLS on the triangular factor of the design, from
+  the Cholesky factor of its column-normalized Gram matrix: the same solution
+  as NNLS on the tall system, about five times faster for 150 templates. A
+  rank-deficient design or an NNLS iteration limit falls back to BVLS; other
+  finite bounds use BVLS; no bounds use an SVD solution.
+- The outer Jacobian is Kaufman's approximation: the theta derivatives of W f
+  at p*, projected orthogonally to the columns of W D inside their bounds.
+  Only those derivative rows are computed (`fit_deriv(..., rows=...)`), so the
+  template columns are not propagated again.
+- The covariance covers all free parameters, from the full Jacobian at the
+  solution. Linear coefficients held at a bound, such as template weights at
+  zero, are fixed there: zero variance, outside the inverse.
+- Single datasets and `multifit` are supported; joint separable fits are not yet.
+
+On a synthetic MUSE-like spaxel (150 E-MILES templates, S/N 13 per pixel,
+Gaussian LOSVD) it recovers the noiseless kinematics exactly in 8 evaluations,
+matches pPXF's velocity per noise realization within ~1 km/s with the same
+scatter, has formal errors consistent with the Monte Carlo scatter, and takes
+~0.14 s per spaxel, comparable with pPXF (0.13-0.15 s on the same machine).
+Template FFTs run along contiguous rows; `scipy.fft.set_workers(n)` threads
+them for single fits, while cube fits parallelize over spaxels instead.
+
+### Penalties
+
+`penalty=` adds quadratic terms on free linear parameters to chi2, as extra
+rows of the linear system, [W D; P] p ~ [W (y - f0); 0], solved by the same
+bounded solvers; the outer Jacobian gains zero rows and the projection uses
+the extended design. `smoothness(component, delta, order=2)` is the linear
+regularization of pPXF (Cappellari 2017, eq. 26): first differences or the
+discrete Laplacian of the weights along each axis of their grid, unit steps,
+divided by delta times the typical weight s = median|W y| / median|W D|, fixed
+at the start values. With data and templates normalized to unit median, as
+pPXF recommends, this is regul = 1/delta.
+
+```python
+from prism.modeling.fitting import SeparableTRF, smoothness
+
+fitter = SeparableTRF(penalty=smoothness('ssp', delta=0.01))
+result = fitter(model, dataset)
+fitter.fit_info['stat'], fitter.fit_info['penalty']   # chi2 and the added term
+```
+
+`fit_info['stat']` stays chi2; the covariance includes the penalty as a
+Gaussian prior on the weights. `delta='auto'` calibrates delta for each
+spectrum with the usual criterion: the smoothest weights whose chi2 exceeds the
+unpenalized chi2_0 by at most sqrt(2 N) chi2_0/N, with N fitted samples, found
+by bisection in log delta from the last accepted kinematics (about ten fits).
+`fit_info['deltas']` reports the values used in a single fit.
+A fixed delta suits spectra of similar quality only: chi2 grows with the
+signal-to-noise ratio, so the same delta smooths faint spectra far more than
+bright ones. Regularization changes the solution; it is needed for masses,
+mass-weighted ages and star formation histories, not for kinematics.
 
 ## Algorithm and diagnostic scope
 
@@ -648,16 +719,12 @@ and parameter-unit conventions during temporary unit stripping.
 ## Astropy interoperability and migration
 
 Astropy models and Prism models remain accepted through the existing interfaces.
-The native SciPy and Sherpa adapters share prepared evaluation for arithmetic
-sources followed by a fixed `SpectralResponse`: source evaluation on the native
-grid, matrix application, then sampling on the data grid. Other model/operator
-cases retain their existing evaluation path.
+Responses and other operators belong to native expressions: convert an Astropy
+source with `Model.from_astropy` before `source | response`. A plain Astropy
+model keeps its own evaluation and derivatives.
 
-For a prepared source made only of sums and differences, parameter slices are
-computed once and component derivatives fill the final source Jacobian directly.
-Products, quotients and mixed compositions retain Astropy's chain rules.
-Profile formulas, parameter ordering, link propagation and response sampling are
-unchanged; the same response is still applied to all derivative columns.
+In a native expression, nested sums and differences fill one derivative block
+per term, and a response is applied to all derivative columns in one product.
 
 Astropy fitter wrappers remain available during migration. TRF and dogbox overlap
 with the native SciPy adapters, but removing their wrappers also requires checking

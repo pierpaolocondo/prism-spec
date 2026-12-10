@@ -8,21 +8,21 @@ from scipy.sparse import csr_matrix
 
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
 from prism.modeling.fitting.evaluation import _ModelEvaluation
-from prism.modeling.operators.instrument import SpectralResponse
+from prism.modeling import Model, Response
 
 
 def setup_response():
     native = np.linspace(-8, 8, 161)
     matrix = np.exp(-.5 * ((native[:, None] - native) / .35)**2)
     matrix /= matrix.sum(axis=1)[:, None]
-    response = SpectralResponse(response_matrix=csr_matrix(matrix), wave=native)
+    response = Response(csr_matrix(matrix), native)
     return native, matrix, response
 
 
 def test_prepared_response_jacobian_and_sampling():
     native, matrix, response = setup_response()
     observed = np.r_[-9., native[5:-5:3] + .012, 9.]
-    model = Gaussian1D(2., .3, 1.2) | response
+    model = Model.from_astropy(Gaussian1D(2., .3, 1.2)) | response
     original = model.parameters.copy()
     evaluation = _ModelEvaluation(model, observed)
     assert evaluation.stateless
@@ -48,7 +48,7 @@ def test_response_known_input_recovery(fitter_class):
     truth = np.array([3., -.3, .8])
     flux = truth[0] * np.exp(-.5 * ((native-truth[1])/truth[2])**2)
     y = np.interp(observed, native, matrix @ flux)
-    model = Gaussian1D(1.4, .4, 1.5, bounds={'amplitude': (.1, 8), 'stddev': (.2, 4)}) | response
+    model = Model.from_astropy(Gaussian1D(1.4, .4, 1.5, bounds={'amplitude': (.1, 8), 'stddev': (.2, 4)})) | response
     before = model.parameters.copy()
     fitter = fitter_class(covariance=True)
     result = fitter(model, observed, y, yerr=np.full(len(y), .03), inplace=False)
@@ -58,27 +58,11 @@ def test_response_known_input_recovery(fitter_class):
     assert fitter.fit_info['param_cov'].shape == (3, 3)
 
 
-def test_response_strict_grid_and_custom_operator_preserved():
-    native, matrix, response = setup_response()
-    response.flexible = False
-    with pytest.raises(ValueError, match='flexible=False'):
-        _ModelEvaluation(Gaussian1D() | response, native[::2])
-
-    class CustomResponse(SpectralResponse):
-        pass
-
-    custom = CustomResponse(response_matrix=csr_matrix(matrix), wave=native)
-    model = Gaussian1D() | custom
-    evaluation = _ModelEvaluation(model, native)
-    assert not evaluation.stateless
-    np.testing.assert_array_equal(evaluation(model.parameters), model(native))
-
-
 def test_response_velocity_units_are_not_discarded():
     import astropy.units as u
 
     native = np.linspace(4980., 5020., 161)
-    response = SpectralResponse(response_matrix=csr_matrix(np.eye(len(native))), wave=native)
+    response = Response(csr_matrix(np.eye(len(native))), native)
     group = make_group(
         names=['line'], pos=[5000.]*u.AA, amplitude=2.,
         offset=30.*u.km/u.s, fwhm=300.*u.km/u.s)
@@ -104,6 +88,6 @@ def test_response_with_frozen_and_linked_parameters():
     # bound explicitly because an opaque Astropy callable cannot be compiled.
     source.stddev_1.bounds = (None, None)
     fitter = TRF(covariance=True)
-    result = fitter(source | response, observed, y, yerr=np.full(len(y), .03))
+    result = fitter(Model.from_astropy(source) | response, observed, y, yerr=np.full(len(y), .03))
     np.testing.assert_allclose(result.parameters, [2., -1., .7, 4., 1., .7], atol=1e-7)
     assert fitter.fit_info['param_cov'].shape == (2, 2)

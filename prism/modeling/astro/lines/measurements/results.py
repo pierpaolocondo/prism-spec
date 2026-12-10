@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 import astropy.units as u
-from ...metrics import Metric
+from ....metrics import Metric
 
 _METRIC_NAMES = [
     'flux', 'peak_value', 'peak_position',

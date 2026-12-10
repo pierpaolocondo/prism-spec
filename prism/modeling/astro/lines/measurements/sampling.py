@@ -5,12 +5,12 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from ...fitting.constraints import _box_limits
-from ...fitting.utils import _ParameterMap, _free_parameter_indices, _apply_tied_fast, _get_tied_info
+from ....fitting.constraints import _box_limits
+from ....fitting.utils import _ParameterMap, _free_parameter_indices, _apply_tied_fast, _get_tied_info
 
-from ...models.components import get_components
-from ...metrics import Metric
-from ...fitting.uncertainty.resample import extract_limits
+from ....components import get_components
+from ....metrics import Metric
+from ....fitting.uncertainty.resample import extract_limits
 from .selection import SelectedLineCollection
 from .results import LineResult, _METRIC_NAMES, _METRIC_BOUNDS, _NO_BOUNDS, _metric_units
 from .numerical import _compute_profile_metrics, _compute_ew_numerical
@@ -160,7 +160,7 @@ def _draw_selection_samples(selection, n_samples, method='auto',
 
 def _iter_sampled_profiles(selection, specs, draws, x):
     """Update one model copy, refresh links, then evaluate selected members."""
-    from ...parameters import _encode_links, _restore_links
+    from ....parameters import _encode_links, _restore_links
     links = _encode_links(selection._parameter_model)
     working = selection.copy_for_model(copy.deepcopy(selection.source_model))
     model = working._parameter_model
@@ -335,7 +335,7 @@ def sample_line_measurements(model_or_selection, selector=None,
 
 def _bootstrap_models(selection):
     """Yield the actual successful refits on one reusable, detached work model."""
-    from ...fitting.utils import apply_tied
+    from ....fitting.utils import apply_tied
     bootstrap = selection._bootstrap_result
     model = getattr(selection, '_bootstrap_model', None)
     if model is None:

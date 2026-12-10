@@ -111,11 +111,11 @@ def test_known_input_fit_with_bounds_links_and_covariance(engine):
 
 @pytest.mark.usefixtures('astropy_extensions')
 def test_arithmetic_roundtrip_with_response(tmp_path):
-    from prism.modeling.operators import LinearOperatorModel
+    from prism.modeling import Response
     a, b = pair()
     b.amplitude.link = -(a.amplitude + 3) ** 2 / 4 + 100
     x = np.linspace(4980, 5040, 100)
-    model = (a + b) | LinearOperatorModel(np.eye(len(x)), x=x)
+    model = (a + b) | Response(np.eye(len(x)), x)
     file = tmp_path/'session.fits'; model.save(file)
     loaded = load_model(file)
     loaded.amplitude_0.value = 7; loaded.offset_0.value = 2

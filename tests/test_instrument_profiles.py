@@ -3,8 +3,9 @@ import numpy as np
 import pytest
 from astropy import units as u
 from numpy.testing import assert_allclose
-from prism.modeling import Component,LineSet
-from prism.modeling.lines import GaussianProfile, LorentzianProfile, VoigtProfile
+from prism.modeling import Component
+from prism.modeling.astro import LineSet
+from prism.modeling.astro.lines import GaussianProfile, LorentzianProfile, VoigtProfile
 from prism.modeling.io import load_model
 
 

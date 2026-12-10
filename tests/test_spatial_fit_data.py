@@ -50,9 +50,11 @@ def test_spatial_error_shape_and_sign_are_explicit():
 
 def test_spatial_quantity_coordinates_and_error_units():
     from astropy import units as u
-    from astropy.modeling.models import Const2D
-    y,x=np.mgrid[:3,:4]
-    fitter=TRFLSQFitter()
-    fitted=fitter(Const2D(1*u.Jy),x*u.arcsec,y*u.arcsec,
-                  z=np.full(x.shape,3.)*u.Jy,yerr=np.full(x.shape,100.)*u.mJy,inplace=False)
-    assert_allclose(fitted.amplitude.quantity.to_value(u.Jy),3.,atol=1e-9)
+    y,x=np.mgrid[:7,:8]
+    truth=Gaussian2D(3*u.Jy,3.5*u.arcsec,3*u.arcsec,1.5*u.arcsec,1.2*u.arcsec)
+    z=truth(x*u.arcsec,y*u.arcsec)
+    start=Gaussian2D(1*u.Jy,3*u.arcsec,2.5*u.arcsec,1*u.arcsec,1*u.arcsec)
+    start.theta.fixed=True
+    fitted=TRFLSQFitter()(start,x*u.arcsec,y*u.arcsec,z=z,yerr=np.full(x.shape,100.)*u.mJy,inplace=False)
+    assert_allclose(fitted.amplitude.quantity.to_value(u.Jy),3.,rtol=1e-6)
+    assert_allclose(fitted.x_stddev.quantity.to_value(u.arcsec),1.5,rtol=1e-6)

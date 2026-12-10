@@ -6,8 +6,8 @@ The historical Astropy line subclasses have been removed. Existing external
 Astropy models enter the generic core through `Model.from_astropy`.
 
 ```python
-from prism.modeling.lines import LineSet, GaussianProfile
-from prism.modeling.lines.measurements import select_line
+from prism.modeling.astro.lines import LineSet, GaussianProfile
+from prism.modeling.astro.lines.measurements import select_line
 
 line = select_line(best, "OIII", components="narrow")
 result = line.measure()
@@ -40,7 +40,9 @@ equivalent widths, missing cube fits and uncertainty assumptions.
 - `modeling.line_component` → `modeling.lines.component`.
 - Numerical `modeling.models.lines.profiles` and transition `tables` →
   `modeling.lines.profiles` and `modeling.lines.tables`.
-- `from prism.modeling import LineSet, select_line` remains available.
+- `prism.modeling.lines` → `prism.modeling.astro.lines`; `LineSet`,
+  `select_line` and `measure_line` are no longer exported by `prism.modeling`
+  (see `astro/README.md`).
 - Historical `GaussianLine`/`GaussianLines`, Lorentzian and Voigt Astropy classes
   and their YAML tags are removed. Use `Component` or `LineSet` with a
   configured profile. Old subclass sessions require reconstruction with the
@@ -58,7 +60,7 @@ equivalent widths, missing cube fits and uncertainty assumptions.
 ## Ready-made sets and custom profiles
 
 ```python
-from prism.modeling.lines import GaussianLines, LorentzianLines, VoigtLines
+from prism.modeling.astro.lines import GaussianLines, LorentzianLines, VoigtLines
 
 narrow = GaussianLines("oiii", fwhm=300., instfwhm=120., name="narrow")
 broad = LorentzianLines(linetable, fwhm=1500., instfwhm=120., name="broad")
@@ -100,7 +102,7 @@ mode explicitly; flux mode requires deliberate initialization, bounds and links.
 GaussianProfile, LorentzianProfile and VoigtProfile retain their peak conventions
 for custom construction. No normalization option was added to generic LineSet.
 
-See [template provenance](../../../resources/lines/README.md) before interpreting
+See [template provenance](../../../../resources/lines/README.md) before interpreting
 packaged weights. All 283 optical Fe II weights agree with the published 2023
 table within its rounding. The atomic intensity formula in the 2010 paper is a
 line-integrated energy intensity, supporting flux normalization for those ratios.
@@ -118,7 +120,7 @@ The ready-made constructors are unrelated to the removed Astropy subclasses.
 ```python
 narrow = GaussianLines(["hydrogen", "oiii"],
                        window=(4800., 6800.), fwhm=300., name="narrow")
-from prism.modeling.lines.measurements import lines
+from prism.modeling.astro.lines.measurements import lines
 lines(narrow).flux()  # one row per transition; nominal values
 lines(result, component="narrow").flux()  # retains fit uncertainty
 select_line(result, "OIII", components="narrow").flux()  # Metric(value, std)

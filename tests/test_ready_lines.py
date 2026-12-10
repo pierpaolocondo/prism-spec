@@ -4,8 +4,8 @@ import pytest
 from astropy import units as u
 from astropy.modeling import Model as AstropyModel
 from astropy.io.misc import yaml
-from prism.modeling import LineSet
-from prism.modeling.lines import GaussianLines, LorentzianLines, VoigtLines, tables
+from prism.modeling.astro import LineSet
+from prism.modeling.astro.lines import GaussianLines, LorentzianLines, VoigtLines, tables
 from prism.modeling.fitting import TRF
 from prism.modeling.io import load_model
 

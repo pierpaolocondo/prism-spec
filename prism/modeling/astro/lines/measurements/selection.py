@@ -6,12 +6,12 @@ import warnings
 import numpy as np
 import astropy.units as u
 from astropy.modeling import Model
-from ...composition import Model as NativeModel, _is_compound
+from ....composition import Model as NativeModel, _is_compound
 
-from ...models.components import get_components
-from ...metrics import Metric
+from ....components import get_components
+from ....metrics import Metric
 
-from ...component import _Function
+from ....component import _Function
 from ..component import _LineGroup
 from ._members import _LineMember, _native_line, _position_unit, _group_data
 
@@ -176,7 +176,7 @@ class SelectedLineProfile:
     def infer_window(self, padding=6.0):
         """Enclose each selected center by padding times its effective FWHM."""
         self.position_unit
-        from ...fitting.utils import apply_tied
+        from ....fitting.utils import apply_tied
         apply_tied(self._parameter_model)
         lower, upper = [], []
         for member in self._members:
@@ -186,7 +186,7 @@ class SelectedLineProfile:
         return float(min(lower)), float(max(upper))
 
     def evaluate(self, x):
-        from ...fitting.utils import apply_tied
+        from ....fitting.utils import apply_tied
         apply_tied(self._parameter_model)
         x_arr = self._coerce_domain_axis(x)
         total = np.zeros_like(x_arr, dtype=float)
@@ -212,7 +212,7 @@ class SelectedLineProfile:
     def evaluate_components(self, x=None, window=None, num=4096):
         """Evaluate the contributing profiles on one shared spectral grid."""
         from .measurement import _measurement_grid
-        from ...fitting.utils import apply_tied
+        from ....fitting.utils import apply_tied
         apply_tied(self._parameter_model)
         x_arr = (_measurement_grid(self, None, window, num) if x is None
                  else self._coerce_domain_axis(x))
@@ -411,8 +411,8 @@ def select_line(model, selector, components=None, additive=True, index=None, pos
     retained for constraints and covariance, while profiles remain intrinsic.
     Equivalent widths then require an explicit intrinsic continuum.
     """
-    from ...fitting.multifit import MultiFitResult
-    from ...operators.matop import is_linear_operator_pipe
+    from ....fitting.multifit import MultiFitResult
+    from ....operators.response import _is_response_pipe
     model, bootstrap = _line_context(model)
     if selector is None or not str(selector).strip():
         raise ValueError('A line tag or name is required as selector.')
@@ -443,7 +443,7 @@ def select_line(model, selector, components=None, additive=True, index=None, pos
 
     if not isinstance(model, (Model, NativeModel)):
         raise TypeError('Pass a line model, parent model, component list, or MultiFitResult.')
-    if is_linear_operator_pipe(model) and components is None:
+    if _is_response_pipe(model) and components is None:
         raise ValueError('For a response pipe, select intrinsic components= explicitly to retain parent covariance.')
     available = get_components(model, additive=False)
     explicit = components is not None or (
@@ -505,8 +505,8 @@ def select_line(model, selector, components=None, additive=True, index=None, pos
 
 def _line_context(model):
     """Retain one detached fit graph, shared by scalar and tabular measurements."""
-    from ...fitting.results import FitResult, _DatasetFitView
-    from ...fitting.uncertainty.resample import BootstrapResult
+    from ....fitting.results import FitResult, _DatasetFitView
+    from ....fitting.uncertainty.resample import BootstrapResult
 
     bootstrap = model if isinstance(model, BootstrapResult) else None
     if bootstrap is not None:

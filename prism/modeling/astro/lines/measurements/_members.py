@@ -5,8 +5,8 @@ model classes.
 """
 import numpy as np
 from astropy import units as u
-from ...composition import Model as NativeModel
-from ...component import _Function
+from ....composition import Model as NativeModel
+from ....component import _Function
 from ..component import _LineGroup
 from .. import profiles
 

@@ -1,14 +1,13 @@
 """Function-backed spectral components, independent of Astropy modeling."""
 import inspect
-from types import MappingProxyType
 import numpy as np
 from astropy import units as u
 
 from .composition import Model
-from .parameters import _Scalar
+from .parameters import _ScalarOwner
 
 
-class _Function:
+class _Function(_ScalarOwner):
     """Numerical leaf used by the existing prepared expression evaluator."""
     n_inputs = 1
     n_outputs = 1
@@ -17,7 +16,7 @@ class _Function:
     input_units_equivalencies = None
     col_fit_deriv = True
 
-    def __init__(self, function, parameters, derivative, name):
+    def __init__(self, function, parameters, derivative, name, linear_params=()):
         if not callable(function) or derivative is not None and not callable(derivative):
             raise TypeError('Provide a callable profile and an optional callable derivative.')
         self.name = name
@@ -32,29 +31,14 @@ class _Function:
         if derivative is not None:
             inspect.signature(derivative).bind(object(), *parameters.values())
         self._init_parameters(parameters, name)
+        linear_params = (linear_params,) if isinstance(linear_params, str) else tuple(linear_params)
+        unknown = [key for key in linear_params if key not in self.param_names]
+        if unknown:
+            raise ValueError(f'Unknown linear parameters: {unknown}.')
+        self.linear_params = linear_params
         self._function = function
         self._derivative = derivative
         self.fit_deriv = None if derivative is None else self._jacobian
-
-    def _init_parameters(self, parameters, name):
-        self.name = name
-        self.param_names = tuple(parameters)
-        for key, value in parameters.items():
-            if not isinstance(key, str) or not key.isidentifier() or hasattr(self, key) or key.startswith('_'):
-                raise ValueError(f'Invalid or reserved parameter name: {key!r}.')
-            setattr(self, key, _Scalar(key, value))
-
-    def __setattr__(self, name, value):
-        current = self.__dict__.get(name)
-        if isinstance(current, _Scalar):
-            current.value = value
-        else:
-            object.__setattr__(self, name, value)
-
-    @property
-    def params(self):
-        """Read-only mapping to this component's live parameters."""
-        return MappingProxyType({name: getattr(self, name) for name in self.param_names})
 
     def evaluate(self, x, *parameters):
         if isinstance(x, u.Quantity):
@@ -94,6 +78,10 @@ class Component(Model):
         Omit it to use the fitter's numerical Jacobian.
     name : str, optional
         Component label, also used to restore its function from a saved session.
+    linear_params : iterable of str, optional
+        Parameters on which the function depends linearly, f = sum_i p_i * g_i(x),
+        for example an amplitude. Separable fitters solve them exactly; the
+        declaration is not verified here. Default none.
 
     Notes
     -----
@@ -104,8 +92,8 @@ class Component(Model):
     code: pass named Component definitions to ``load_model(..., components=...)``.
     """
 
-    def __init__(self, function, parameters, derivative=None, name=None):
-        leaf = _Function(function, parameters, derivative, name)
+    def __init__(self, function, parameters, derivative=None, name=None, linear_params=()):
+        leaf = _Function(function, parameters, derivative, name, linear_params)
         collisions = set(leaf.param_names).intersection(dir(Model))
         if collisions:
             raise ValueError(f'Parameter names conflict with model attributes: {sorted(collisions)}.')

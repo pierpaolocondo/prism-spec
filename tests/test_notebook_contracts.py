@@ -8,7 +8,7 @@ from scipy.interpolate import BSpline
 from prism.data import Spectrum
 from prism.modeling import Component
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
-from prism.modeling.lines import GaussianLines
+from prism.modeling.astro.lines import GaussianLines
 from prism.modeling.display import format_model_html
 from prism.psf import fittrends
 
@@ -57,7 +57,7 @@ def test_builtin_display_exposes_units_without_changing_native_arithmetic():
 
 
 def test_cubic_psf_trend_recovers_edge_curvature_from_interior_centers():
-    from prism.modeling.models import MoffatPSF
+    from prism.psf.models import MoffatPSF
     from prism.psf.psf import _state
     model=MoffatPSF(fwhm=2.,fixed={'beta':True,'x_0':True,'y_0':True})
     centers=np.linspace(-.95,.95,20)

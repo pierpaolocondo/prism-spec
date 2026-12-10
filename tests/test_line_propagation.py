@@ -4,8 +4,8 @@ from line_helpers import make_line, make_group
 import numpy as np
 import pytest
 from astropy.modeling.models import Const1D
-from prism.modeling.lines import profiles
-from prism.modeling.lines.measurements import select_line
+from prism.modeling.astro.lines import profiles
+from prism.modeling.astro.lines.measurements import select_line
 
 
 def line_model():
@@ -137,11 +137,11 @@ def test_sampling_requires_positive_integer_count(n_samples):
 
 def test_explicit_response_selection_retains_driver_covariance_and_intrinsic_flux():
     from scipy.sparse import eye
-    from prism.modeling.operators import SpectralResponse
+    from prism.modeling import Response
     x = np.linspace(4980., 5020., 201)
     source = line_model() + Const1D(2., name='driver')
     source.amplitude_0.tied = lambda m: 2*m.amplitude_1
-    model = source | SpectralResponse(response_matrix=.5*eye(len(x), format='csr'), wave=x)
+    model = source | Response(.5*eye(len(x), format='csr'), x)
     model._param_cov = np.array([[.04]])
     original = model.parameters.copy()
     with pytest.raises(ValueError, match='components='):

@@ -10,8 +10,8 @@ from prism.modeling import Component, Model
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
 from prism.modeling.fitting.evaluation import _ModelEvaluation
 from prism.modeling.io import load_model
-from prism.modeling.operators.matop import LinearOperatorModel
-from prism.modeling.lines.profiles import gaussian
+from prism.modeling import Response
+from prism.modeling.astro.lines.profiles import gaussian
 
 
 def continuum(x, amplitude, slope):
@@ -48,7 +48,7 @@ def test_mixed_links_copy_and_response(tmp_path):
     line = Component(gaussian, {'amplitude': 2., 'center': 0., 'sigma': .5}, name='line')
     native.amplitude.link = line.amplitude*2
     source = native + line + Model.from_astropy(Linear1D(slope=0, intercept=0, fixed={'slope': True, 'intercept': True}))
-    response = LinearOperatorModel(np.eye(x.size), x=x, xout=x)
+    response = Response(np.eye(x.size), x, x)
     model = source | response
     copied = model.copy()
     copied['line'].amplitude = 3
@@ -155,7 +155,7 @@ def test_parameter_mapping_preserves_links_during_fit_and_copy():
 
 
 def test_parameter_mapping_for_lines_and_adapted_components():
-    from prism.modeling.lines import GaussianLines
+    from prism.modeling.astro.lines import GaussianLines
 
     lines = GaussianLines({'name': ['a', 'b'], 'position': np.array([5000, 5020])*u.AA,
                            'weight': [1, .5]}, name='lines', normalization='amplitude')

@@ -266,3 +266,36 @@ class _Scalar(_Arithmetic):
     @property
     def max(self):
         return self.bounds[1]
+
+
+class _ScalarOwner:
+    """Own named native scalar parameters; assignment updates their values.
+
+    Shared by numerical source leaves and native operators, so both expose the
+    same live ``_Scalar`` objects through attributes and ``params``.
+
+    ``linear_params`` names the parameters on which the owner's output depends
+    linearly, f = sum_i p_i * df/dp_i; none by default.
+    """
+    linear_params = ()
+
+    def _init_parameters(self, parameters, name):
+        self.name = name
+        self.param_names = tuple(parameters)
+        for key, value in parameters.items():
+            if not isinstance(key, str) or not key.isidentifier() or hasattr(self, key) or key.startswith('_'):
+                raise ValueError(f'Invalid or reserved parameter name: {key!r}.')
+            setattr(self, key, _Scalar(key, value))
+
+    def __setattr__(self, name, value):
+        current = self.__dict__.get(name)
+        if isinstance(current, _Scalar):
+            current.value = value
+        else:
+            object.__setattr__(self, name, value)
+
+    @property
+    def params(self):
+        """Read-only mapping to the live parameters, in declared order."""
+        from types import MappingProxyType
+        return MappingProxyType({name: getattr(self, name) for name in self.param_names})

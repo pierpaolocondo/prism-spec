@@ -21,7 +21,7 @@ class Dataset:
     mask : array-like of bool, optional
         True includes a sample. NumPy masked-array exclusions are also respected.
         A mask supplied with Spectrum refers to its current working arrays.
-    response : LinearOperatorModel or Model, optional
+    response : Response, operator or Model, optional
         Operator applied after the source, using the existing pipe algebra.
         A native two-input profile transform is also accepted. Omit when the
         supplied model already includes the desired instrumental action.
@@ -44,7 +44,7 @@ class Dataset:
     def __init__(self, x, y=None, *, yerr=None, weights=None, mask=None, response=None):
         from ...data import Spectrum
         from ..composition import Model
-        from ..operators.matop import LinearOperatorModel
+        from ..operators.native import _Operator
 
         spectrum = x if isinstance(x, Spectrum) else None
         if spectrum is not None:
@@ -58,7 +58,7 @@ class Dataset:
 
         transform = (isinstance(response, Model) and response.op is None
                      and response.component.n_inputs == 2)
-        if response is not None and not isinstance(response, LinearOperatorModel) and not transform:
+        if response is not None and not isinstance(response, _Operator) and not transform:
             raise TypeError('response must be a linear operator or a native two-input profile transform.')
 
         self.x, self.y = np.asanyarray(x), np.asanyarray(y)

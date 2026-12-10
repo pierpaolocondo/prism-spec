@@ -5,7 +5,7 @@ import pytest
 from scipy.sparse import diags
 from astropy.modeling.models import Gaussian1D
 
-from prism.modeling import Model, LinearOperatorModel
+from prism.modeling import Model, Response
 from prism.modeling.fitting.problem import _FitProblem
 
 
@@ -20,7 +20,7 @@ def test_linked_residual_and_jacobian_with_response_and_selected_samples():
     b.fwhm.link = 1.5*a.fwhm
     matrix = diags([.25, .5, .25], [-1, 0, 1], shape=(len(x), len(x)), format='csr')
     source = a + b
-    model = source | LinearOperatorModel(matrix, x=x)
+    model = source | Response(matrix, x)
     weights = np.linspace(.5, 1.5, len(selected))
     data = np.full(len(selected), .1)
     problem = _FitProblem(model, selected, data, weights)

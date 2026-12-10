@@ -10,13 +10,13 @@ import pandas as pd
 from astropy import units as u
 from astropy.table import QTable, Table, vstack
 
-from ...utils.tools import air_to_vac, vac_to_air
+from ....utils.tools import air_to_vac, vac_to_air
 from . import profiles
 
 c_kms = profiles.C_KMS
 sigma2fwhm = profiles.SIGMA2FWHM
 
-resource_path = Path(__file__).resolve().parents[3] / 'resources' / 'lines'
+resource_path = Path(__file__).resolve().parents[4] / 'resources' / 'lines'
 _directory = None
 
 

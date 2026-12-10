@@ -5,10 +5,11 @@ from numpy.testing import assert_allclose, assert_array_equal
 from scipy.sparse import diags
 from astropy.modeling.models import Linear1D
 from astropy.modeling import Parameter
-from prism.modeling import Model,Component
-from prism.modeling.lines import GaussianLines
+from prism.modeling import Model, Component
+from prism.modeling.astro.lines import GaussianLines
 from astropy import units as u
-from prism.modeling.operators import LinearOperatorModel
+from prism.modeling import Response
+from operator_helpers import Gain as _Gain
 from prism.modeling.fitting import MultiFitResult
 
 
@@ -20,7 +21,7 @@ def make_result(model,x,axis=0):
 
 
 def reference(result,x,axis=0,component=None,additive=False):
-    from prism.modeling.models import get_components
+    from prism.modeling import get_components
     out=np.full(result.shape+(len(x),),np.nan)
     for index in np.ndindex(result.shape):
         if not np.isfinite(result._parameter_vector(np.ravel_multi_index(index,result.shape))).all():continue
@@ -31,13 +32,13 @@ def reference(result,x,axis=0,component=None,additive=False):
 
 
 def test_native_fold_interpolation_links_and_missing_targets_against_independent_formula():
-    from prism.modeling.lines.profiles import C_KMS,SIGMA2FWHM
+    from prism.modeling.astro.lines.profiles import C_KMS,SIGMA2FWHM
     x=np.linspace(4970.,5030.,121)
     matrix=diags([.2,.6,.2],[-1,0,1],shape=(len(x),len(x)),format='csr')
     line=GaussianLines(dict(name=['A'],position=[5000.]*u.AA),flux=8.,fwhm=200.,name='line')
     continuum=Component(lambda x,c,slope:c+slope*(x-5000),{'c':2.,'slope':.01},name='continuum')
     line.flux_a.link=4*continuum.c
-    graph=continuum+(line|LinearOperatorModel(matrix,x=x,name='response'))
+    graph=continuum+(line|Response(matrix, x,name='response'))
     result=make_result(graph,x)
     result._params[result.param_names[0]][-1]=np.nan
     before={name:values.copy() for name,values in result._params.items()}
@@ -101,7 +102,7 @@ def test_component_destinations_and_additive_sum():
     assert_allclose(out+result.addcomps['b'](),result())
 
 
-def test_output_validation_and_strict_response():
+def test_output_validation():
     x=np.arange(5.)
     result=make_result(Model.from_astropy(Linear1D()),x)
     for out in [np.zeros((2,3,5)),np.zeros((5,2,3),dtype=int),np.zeros((5,2,3),dtype=complex)]:
@@ -112,14 +113,10 @@ def test_output_validation_and_strict_response():
     with pytest.raises(ValueError,match='one-dimensional'):result(np.ones((2,3)))
     result._params[result.param_names[0]]=np.zeros(30)
     with pytest.raises(ValueError,match='overlap'):result(out=result._params[result.param_names[0]].reshape(5,2,3))
-    strict=make_result(Model.from_astropy(Linear1D())|LinearOperatorModel(diags(np.ones(5)),x=x,flexible=False),x)
-    with pytest.raises(ValueError,match='grid'):strict(x+.1)
 
 
-class Gain(LinearOperatorModel):
-    gain=Parameter(default=1.)
-    def get_matrix(self,x=None,*parameters):
-        return self.matrix*(parameters[0] if parameters else self.gain.value)
+def Gain(matrix, x, name='gain'):
+    return _Gain(matrix, x, gain=1., bounds=(None, None), name=name)
 
 
 def test_parameter_dependent_response_is_not_frozen():
