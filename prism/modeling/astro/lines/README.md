@@ -115,6 +115,19 @@ profile or parameter sharing. This replaces the former native `LineComponent`
 name. New sessions emit `!prism.LineSet`; the previous native tag remains readable.
 The ready-made constructors are unrelated to the removed Astropy subclasses.
 
+### Linear parameters
+
+A profile `scale × shape` is linear in its scale, so the template fluxes (or
+amplitudes) of `GaussianLines`, `LorentzianLines`, `VoigtLines` and the AGN
+presets are declared in `linear_params`; `SeparableTRF` solves them exactly at
+each step and searches only the offsets and widths. A custom `LineSet` declares
+nothing by default, because an arbitrary profile need not be linear in any
+argument: name the profile arguments it is linear in with
+`LineSet(..., linear_params=('amplitude',))`, or give the profile object a
+`linear_params` attribute, as Prism's profiles do. On the NGC 4748 nuclear
+spectrum (30 linear of 46 free parameters) the separable fit reached the best
+χ² from 6 of 6 perturbed starts, against 1 of 6 for TRF.
+
 ## Total fluxes and uncertainties
 
 ```python

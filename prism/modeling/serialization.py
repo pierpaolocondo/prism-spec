@@ -228,7 +228,8 @@ def _lineset_constructor(loader, node):
                            shared=dict(setup['shared']),
                            parameters={key: dict(value) for key, value in setup['parameters']},
                            scale=setup['scale'], position=setup['position'],
-                           derivative=derivative, name=state['name']).component
+                           derivative=derivative, name=state['name'],
+                           linear_params=setup.get('linear_params')).component
     if state.get('kind') is not None:
         from .astro.lines.models import GaussianLines, LorentzianLines, VoigtLines
         classes = {cls.__name__: cls for cls in (GaussianLines, LorentzianLines, VoigtLines)}

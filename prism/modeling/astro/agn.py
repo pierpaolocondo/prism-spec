@@ -95,6 +95,7 @@ class _Balmer(_Function):
         self.amplitude.bounds = (0., None)
         self.temperature.bounds = (5000., 50000.)
         self.tau.bounds = (0., None)
+        self.linear_params = ('amplitude',)     # F = amplitude * shape(T, tau)
         self._derivative = self._jacobian
         self.fit_deriv = self._jacobian
 

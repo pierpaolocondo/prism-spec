@@ -77,8 +77,9 @@ point, or use `FittingWithRestarts`, rather than from a grid corner.
 
 ## Linear parameters
 
-`BSpline` coefficients and `Templates` weights are declared linear: the
-component is `sum_i p_i g_i(x)`. Custom components declare theirs with
+`BSpline` coefficients, `Templates` weights and the `Tabulated` `norm` are
+declared linear: the component is `sum_i p_i g_i(x)`. In `astro`, line fluxes
+or amplitudes and the `BalmerContinuum` amplitude are declared too. Custom components declare theirs with
 `Component(..., linear_params=('amplitude',))`. `Model.linear_params` lists the
 parameters on which the whole expression stays affine: sums, numerators,
 operator sources and products with a factor without free linear parameters keep

@@ -427,6 +427,8 @@ def _voigt_integral_gradient(amplitude, position, center, fwhm_G, fwhm_L,
 class _LineProfile:
     """Shared calibration preparation, independent of component parameter state."""
 
+    linear_params = ('amplitude',)    # profile = amplitude * unit-peak shape
+
     def __init__(self, instfwhm=0.0, position_unit=u.AA):
         self.position_unit = u.Unit(position_unit)
         if not any(self.position_unit.is_equivalent(unit) for unit in (u.m, u.Hz, u.eV)):
@@ -627,6 +629,7 @@ class VoigtProfile(_LineProfile):
 # The generic LineSet has no normalization policy.
 class _FluxProfile:
     _flux_normalized = True
+    linear_params = ('flux',)         # profile = flux * unit-area shape
 
     def _integral(self, flux, *kinematics):
         return flux

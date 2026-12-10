@@ -10,7 +10,8 @@ from ...composition import Model
 class _LineGroup(_Function):
     """Prepared argument maps; each profile still contains its own physics."""
 
-    def __init__(self, profile, lines, shared, parameters, scale, position, derivative, name):
+    def __init__(self, profile, lines, shared, parameters, scale, position, derivative, name,
+                 linear_params=None):
         from .tables import load, _clean_name
         table = load(lines)
         if hasattr(profile, 'position_unit') and profile.position_unit != table['position'].unit:
@@ -60,6 +61,18 @@ class _LineGroup(_Function):
         self._profile = profile
         self._derivative = derivative
         self.fit_deriv = None if derivative is None else self._jacobian
+        # The profile is affine in the declared arguments for every transition, so the
+        # weighted sum is affine in the parameters that feed them (one per template
+        # for independent arguments, one for shared ones).
+        if linear_params is None:
+            linear_params = getattr(profile, 'linear_params', ())
+        linear_params = (linear_params,) if isinstance(linear_params, str) else tuple(linear_params)
+        if position in linear_params or not set(linear_params) <= set(names):
+            raise ValueError('linear_params must name profile arguments other than the position.')
+        self.linear_params = tuple(key for key in values
+                                   if key in linear_params and key in shared
+                                   or any(scope.get(argument) == key
+                                          for scope in scopes for argument in linear_params))
         self._position_slot = names.index(position)
         self._scale_slot = names.index(scale)
         self._argument_count = len(names)
@@ -76,7 +89,7 @@ class _LineGroup(_Function):
                            unit=table['position'].unit.to_string(),
                            shared=list(shared.items()),
                            parameters=[(key, list(parameters[key].items())) for key in templates],
-                           scale=scale, position=position)
+                           scale=scale, position=position, linear_params=list(linear_params))
 
     def evaluate(self, x, *parameters):
         if isinstance(x, u.Quantity):
@@ -149,6 +162,13 @@ class LineSet(Component):
         required to fit the component with numerical differences.
     name : str, optional
         Label for composition and explicit custom-definition restoration.
+    linear_params : iterable of str, optional
+        Profile arguments in which the profile is linear, such as the scale of
+        a profile ``amplitude * shape``. Their parameters become
+        ``linear_params`` of the component, which separable fitters solve
+        exactly. Defaults to the profile's own ``linear_params`` attribute:
+        Prism's profiles declare their amplitude or flux; plain functions
+        declare nothing.
 
     Notes
     -----
@@ -161,6 +181,7 @@ class LineSet(Component):
     """
 
     def __init__(self, profile, lines, shared, parameters, scale='amplitude',
-                 position='center', derivative=None, name=None):
-        leaf = _LineGroup(profile, lines, shared, parameters, scale, position, derivative, name)
+                 position='center', derivative=None, name=None, linear_params=None):
+        leaf = _LineGroup(profile, lines, shared, parameters, scale, position, derivative, name,
+                          linear_params)
         Model.__init__(self, component=leaf)
