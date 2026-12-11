@@ -20,6 +20,15 @@ framework with dedicated tools for spectroscopy and integral-field
 observations, from spectral line modeling and instrumental responses to
 spectral extraction, PSF calibration, and spatially resolved analysis.
 
+> [!IMPORTANT]
+> Prism is under active development, and several of its capabilities
+> are part of ongoing research beyond those presented in
+> [Condò et al. (2026)](https://doi.org/10.1051/0004-6361/202660868).
+>
+> If you are interested in using these newer tools for scientific
+> research, please get in touch! Scientific discussions, feedback,
+> and opportunities for collaboration are very welcome.
+
 ![Prism overview](docs/images/prism-overview.svg)
 
 Built on over two years of research and development, Prism is designed
