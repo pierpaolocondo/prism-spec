@@ -25,6 +25,24 @@ class _Smoothness:
         self.order = order
         self.delta = delta
 
+    def value(self, target=None):
+        """delta for one fit: a number or 'auto'.
+
+        target is the multifit index of the spectrum, the flat C-order index
+        over the spatial shape or a Dataset label; maps and dictionaries need it.
+        """
+        if isinstance(self.delta, (str, float)):
+            return self.delta
+        if target is None:
+            raise ValueError('A delta map or dictionary applies to multifit only; pass one delta to a single fit.')
+        if isinstance(self.delta, dict):
+            if target not in self.delta:
+                raise KeyError(f'No delta for the Dataset {target!r}.')
+            return self.delta[target]
+        if isinstance(target, str):
+            raise ValueError('Fits of labelled Datasets need delta as a dictionary {label: delta}.')
+        return float(self.delta.flat[target])
+
     def resolve(self, model):
         """Global parameter names and penalty rows, shape (n_rows, n_names)."""
         leaf = model[self.component]
@@ -85,7 +103,7 @@ def smoothness(component, delta, order=2):
     component : str or Model
         Template component, or its name, whose ``weights`` form the grid.
         Templates keep the shape of their leading axes.
-    delta : float or 'auto'
+    delta : float, 'auto', array or dict
         Allowed size of the differences relative to the typical weight
         s = median|data| / median|template|, fixed at the start of the fit:
         pPXF's scale after normalizing data and templates to unit median.
@@ -93,7 +111,12 @@ def smoothness(component, delta, order=2):
         delta = 0.01. 'auto' calibrates delta for each spectrum: the smoothest
         weights whose chi2 exceeds the unpenalized chi2_0 by at most
         sqrt(2 N) chi2_0/N, with N fitted samples (Press et al. 1992; pPXF's
-        recipe with errors rescaled to chi2_0/N = 1). It costs about ten fits.
+        recipe with errors rescaled to chi2_0/N = 1); ``fit_info['deltas']``
+        and multifit's ``deltas`` report the values chosen. For multifit, an
+        array with the spatial shape of the data, or a dictionary
+        {label: delta} for named Datasets, gives one delta per spectrum, for
+        example a smoothed map of earlier 'auto' values. With a binmap each
+        bin uses the delta of its first spectrum.
     order : {1, 2}, optional
         1 penalizes first differences (the gradient); 2 (default) the discrete
         Laplacian, as pPXF does by default.
@@ -117,11 +140,20 @@ def smoothness(component, delta, order=2):
     """
     if order not in (1, 2):
         raise ValueError('Smoothness order must be 1 or 2.')
+    invalid = "delta must be a positive number, 'auto', or an array or dictionary of positive numbers."
     if isinstance(delta, str):
         if delta != 'auto':
-            raise ValueError("delta must be a positive number or 'auto'.")
+            raise ValueError(invalid)
+    elif isinstance(delta, dict):
+        delta = {label: float(value) for label, value in delta.items()}
+        if not all(np.isfinite(value) and value > 0 for value in delta.values()):
+            raise ValueError(invalid)
+    elif np.ndim(delta):
+        delta = np.array(delta, dtype=float)
+        if not np.all(np.isfinite(delta) & (delta > 0)):
+            raise ValueError(invalid)
     elif not np.isfinite(delta) or delta <= 0:
-        raise ValueError("delta must be a positive number or 'auto'.")
+        raise ValueError(invalid)
     else:
         delta = float(delta)
     name = component if isinstance(component, str) else component.name

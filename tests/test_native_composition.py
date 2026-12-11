@@ -12,7 +12,7 @@ from scipy.integrate import trapezoid
 from prism.modeling import Model, Response
 from prism.modeling import get_components, format_model_text
 from prism.modeling.fitting import TRF, SherpaLM, FittingWithOutlierRemoval, HAS_SHERPA
-from prism.modeling.fitting import SeparableTRF
+from prism.modeling.fitting import VarPro
 from prism.modeling.fitting.evaluation import _ModelEvaluation
 from prism.modeling.io import load_model
 from operator_helpers import Gain as _Gain
@@ -215,7 +215,7 @@ def test_separable_fit_and_outlier_rejection_use_the_native_expression():
     source=Gaussian1D(.7,.1,.6,fixed={'mean':True,'stddev':True})
     model=Model.from_astropy(source)
     y=3.*np.exp(-.5*((x-.1)/.6)**2)
-    fitted=SeparableTRF(linear_params=['amplitude'])(model,x,y,inplace=False)
+    fitted=VarPro(linear_params=['amplitude'])(model,x,y,inplace=False)
     np.testing.assert_allclose(fitted.predict(x),y,atol=1e-7)
     corrupted=y.copy();corrupted[30]+=20
     fitter=FittingWithOutlierRemoval(TRF(),niter=3,sigma=3)

@@ -13,7 +13,7 @@ import prism.modeling.fitting as prism_fitting
 from prism.modeling.astro import select_line
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.modeling.fitting.scipyfit import TRF
-from prism.modeling.fitting import SeparableTRF
+from prism.modeling.fitting import VarPro
 from prism.modeling.fitting.uncertainty import covar_attach
 from prism.modeling.io import load_model
 from prism.modeling.models import BSpline, FixedTemplate
@@ -217,10 +217,10 @@ def test_prism_astropy_wrapper_attaches_covariance_without_native_patch():
     assert np.isfinite(fitted.amplitude.std)
 
 
-def test_separable_trf_matches_exact_linear_solution_for_empirical_compound():
+def test_varpro_matches_exact_linear_solution_for_empirical_compound():
     x, y, yerr, _, init = _build_separable_empirical_dataset()
 
-    separable = SeparableTRF()
+    separable = VarPro()
     fitted_sep = separable(init.copy(), x, y, yerr=yerr, inplace=False).model
 
     plain = TRF()
@@ -246,18 +246,18 @@ def test_separable_trf_matches_exact_linear_solution_for_empirical_compound():
     assert separable.fit_info['n_nonlinear'] == 0
 
 
-def test_separable_trf_partitions_free_linear_and_nonlinear_parameters():
+def test_varpro_partitions_free_linear_and_nonlinear_parameters():
     x = np.linspace(4990.0, 5025.0, 120)
     model = make_line(amplitude=1.0, position=5007.0, offset=0.0, fwhm=200.0)
     assert model.linear_params == ('amplitude',)
 
-    fitter = SeparableTRF()
+    fitter = VarPro()
     fitter(model, x, make_line(amplitude=2.0, position=5007.0, offset=10.0, fwhm=180.0)(x))
     assert fitter.fit_info['n_linear'] == 1
     assert fitter.fit_info['n_nonlinear'] == 2     # offset, fwhm; position and redshift are fixed
 
 
-def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
+def test_varpro_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
     rng = np.random.default_rng(11)
     x = np.linspace(4990.0, 5025.0, 240)
     truth = make_line(amplitude=12.0, position=5007.0, offset=35.0, fwhm=240.0)
@@ -265,7 +265,7 @@ def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
     y = truth(x) + rng.normal(0.0, yerr[0], size=x.size)
 
     init = make_line(amplitude=1.0, position=5007.0, offset=-120.0, fwhm=500.0)
-    fitter = SeparableTRF()
+    fitter = VarPro()
     fitted = fitter(init, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['n_linear'] == 1
@@ -277,10 +277,10 @@ def test_separable_trf_solves_gaussian_amplitude_inside_outer_nonlinear_fit():
 
 
 @pytest.mark.usefixtures('astropy_extensions')
-def test_separable_trf_exposes_covariance_for_fully_linear_case():
+def test_varpro_exposes_covariance_for_fully_linear_case():
     x, y, yerr, _, init = _build_separable_empirical_dataset(seed=27)
 
-    fitter = SeparableTRF()
+    fitter = VarPro()
     result = fitter(init.copy(), x, y, yerr=yerr, inplace=False)
 
     # Unbounded linear model: the covariance is the exact inverse of D^T W^2 D.
@@ -291,7 +291,7 @@ def test_separable_trf_exposes_covariance_for_fully_linear_case():
     np.testing.assert_allclose(result.covariance, reference.covariance, rtol=1e-6, atol=1e-12)
 
 
-def test_separable_trf_respects_linear_parameter_bounds():
+def test_varpro_respects_linear_parameter_bounds():
     x = np.linspace(4990.0, 5025.0, 200)
     truth = make_line(amplitude=4.0, position=5007.0, offset=0.0, fwhm=200.0)
     yerr = np.full_like(x, 0.05)
@@ -299,7 +299,7 @@ def test_separable_trf_respects_linear_parameter_bounds():
 
     init = make_line(amplitude=1.0, position=5007.0, offset=0.0, fwhm=200.0)
     init.amplitude.bounds = (0.0, 1.5)
-    fitter = SeparableTRF()
+    fitter = VarPro()
     fitted = fitter(init, x, y, yerr=yerr, inplace=False).model
 
     # A coefficient at its bound leaves the projection: the outer Jacobian stays analytic.
@@ -308,7 +308,7 @@ def test_separable_trf_respects_linear_parameter_bounds():
     assert fitter.fit_info['param_cov'][0, 0] == 0.0        # held at the bound
 
 
-def test_separable_trf_supports_tied_linear_amplitudes():
+def test_varpro_supports_tied_linear_amplitudes():
     x = np.linspace(4990.0, 5025.0, 220)
     left = make_line(amplitude=3.0, position=5000.0, offset=0.0, fwhm=160.0, name='left')
     right = make_line(amplitude=1.5, position=5010.0, offset=0.0, fwhm=160.0, name='right')
@@ -327,7 +327,7 @@ def test_separable_trf_supports_tied_linear_amplitudes():
     model.fwhm_1.fixed = True
     model.amplitude_1.tied = lambda m: 0.5 * m.amplitude_0
 
-    fitter = SeparableTRF()
+    fitter = VarPro()
     fitted = fitter(model, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['n_linear'] == 1
@@ -335,7 +335,7 @@ def test_separable_trf_supports_tied_linear_amplitudes():
     assert np.isclose(fitted.amplitude_1.value, 1.5, atol=1e-6)
 
 
-def test_separable_trf_uses_projected_analytic_jacobian_with_smooth_ties():
+def test_varpro_uses_projected_analytic_jacobian_with_smooth_ties():
     x = np.linspace(4990.0, 5025.0, 220)
     left = make_line(amplitude=4.0, position=5000.0, offset=0.0, fwhm=170.0, name='left')
     right = make_line(amplitude=2.0, position=5010.0, offset=0.0, fwhm=170.0, name='right')
@@ -354,7 +354,7 @@ def test_separable_trf_uses_projected_analytic_jacobian_with_smooth_ties():
     model.amplitude_1.tied = lambda m: 0.5 * m.amplitude_0
     model.fwhm_1.tied = lambda m: m.fwhm_0
 
-    fitter = SeparableTRF()
+    fitter = VarPro()
     fitted = fitter(model, x, y, yerr=yerr, inplace=False).model
 
     assert fitter.fit_info['outer_jacobian'] == 'analytic'
@@ -364,7 +364,7 @@ def test_separable_trf_uses_projected_analytic_jacobian_with_smooth_ties():
     assert np.isclose(fitted.fwhm_1.value, 170.0, atol=1e-2)
 
 
-def test_separable_trf_rejects_nonlinear_ties_inside_linear_block():
+def test_varpro_rejects_nonlinear_ties_inside_linear_block():
     x = np.linspace(4990.0, 5025.0, 220)
     left = make_line(amplitude=2.0, position=5000.0, offset=0.0, fwhm=160.0, name='left')
     right = make_line(amplitude=4.0, position=5010.0, offset=0.0, fwhm=160.0, name='right')
@@ -380,14 +380,14 @@ def test_separable_trf_rejects_nonlinear_ties_inside_linear_block():
     model.fwhm_1.fixed = True
     model.amplitude_1.tied = lambda m: m.amplitude_0 ** 2
 
-    fitter = SeparableTRF()
-    with pytest.raises(ValueError, match='not affine in the declared linear parameters'):
+    fitter = VarPro()
+    with pytest.raises(ValueError, match=r"not affine in the linear parameters \['amplitude_0'\].*linear_params="):
         fitter(model, x, y, inplace=False)
 
 
-def test_separable_trf_raises_when_no_linear_block_is_available():
+def test_varpro_raises_when_no_linear_block_is_available():
     x, y, init = _build_gaussian_dataset()
-    fitter = SeparableTRF()
+    fitter = VarPro()
     with pytest.raises(ValueError, match='no free linear parameters'):
         fitter(init, x, y, inplace=False)
 

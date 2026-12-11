@@ -119,7 +119,7 @@ The ready-made constructors are unrelated to the removed Astropy subclasses.
 
 A profile `scale × shape` is linear in its scale, so the template fluxes (or
 amplitudes) of `GaussianLines`, `LorentzianLines`, `VoigtLines` and the AGN
-presets are declared in `linear_params`; `SeparableTRF` solves them exactly at
+presets are declared in `linear_params`; `VarPro` solves them exactly at
 each step and searches only the offsets and widths. A custom `LineSet` declares
 nothing by default, because an arbitrary profile need not be linear in any
 argument: name the profile arguments it is linear in with

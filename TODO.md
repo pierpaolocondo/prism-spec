@@ -72,10 +72,10 @@
 - Fine-grid evaluation is available through a rectangular `Response` (`Response.gaussian(fine, fwhm, xout=data_grid)` integrates over the data pixels). Still open: a convenient way to build the fine grid for an arbitrary data grid, analytic profile integrals and selective component refinement where useful.
 - Optional initialization and parameter-scaling strategies for difficult fits, benchmarked with both SciPy and Sherpa.
 - Rework LMFitter for reliable bounded and linked fits.
-- SeparableTRF: support joint (multi-dataset) separable fits; test it with
-  multifit and FittingWithRestarts on two-component line cubes (restarts need
-  not perturb linear parameters); consider warm-started NNLS for large template
-  sets.
+- VarPro: consider warm-started NNLS for large template sets. Two-component
+  line fits are label-degenerate: restarts can return core and wing swapped at
+  equal chi2; an ordering constraint (e.g. wing offset = core offset + negative
+  delta) would remove it for any fitter.
 - Evaluate an optimized XSPEC-inspired Levenberg–Marquardt implementation against the existing engines.
 
 
@@ -124,7 +124,7 @@
 - When a concrete template/population workflow is adopted, support efficient
   numerical template/coefficient blocks and a validated linear/non-linear split;
   do not require one Python component object per template coefficient.
-- Quadratic penalties on linear blocks exist for SeparableTRF (`smoothness`,
+- Quadratic penalties on linear blocks exist for VarPro (`smoothness`,
   pPXF regularization). Penalties on non-linear parameters, such as pPXF's
   h3/h4 bias, and penalties for the other fitters remain an explicit objective
   extension, retaining separate data-statistic diagnostics. Correlated

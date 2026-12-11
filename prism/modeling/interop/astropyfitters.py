@@ -78,7 +78,7 @@ class _PrismAstropyFitterMixin(MultiFitMixin):
         from astropy import units as u
         from ..composition import Model
         if isinstance(model, Model):
-            raise TypeError('Use TRF, Sherpa, or SeparableTRF for a native Prism Model; Astropy fitters accept Astropy models.')
+            raise TypeError('Use TRF, Sherpa, or VarPro for a native Prism Model; Astropy fitters accept Astropy models.')
         from ..parameters import _Expression
         from ..fitting.utils import _get_tied_info
         ties = _get_tied_info(model)

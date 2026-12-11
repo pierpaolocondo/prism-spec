@@ -92,6 +92,8 @@ def _save_batch(result, filename, wcs=None, overwrite=False, parfilter=None,
                        boolean=values.dtype.kind == 'b')
             for name, values in result._restart_history.items()
         }
+    if result._deltas is not None:
+        manifest['deltas'] = array('DELTA', result.deltas)
     for name,value in custom_exts.items():array(name,value)
     resources=_operator_files(result._template_model,filename,operator_file) if model else {}
     if model:
@@ -167,6 +169,11 @@ def _load_batch(filename,components=None):
                     raise ValueError('Stored restart history disagrees with the target dimensions.')
                 values = values.astype(bool if item['boolean'] else float)
                 result._restart_history[name] = values.reshape(result.n_spaxels, values.shape[-1])
+        if state.get('deltas') is not None:
+            values = array(state['deltas'])
+            if values.shape[1:] != shape:
+                raise ValueError('Stored deltas disagree with the target dimensions.')
+            result._deltas = np.moveaxis(values, 0, -1).reshape(result.n_spaxels, -1)
         result.meta=state.get('meta',{})
         result.fit_info=state['fit_info']
         result.fit_info.update(result=result,nfev=result.nfev,messages=result.messages,param_cov=result.covariance,
@@ -174,6 +181,8 @@ def _load_batch(filename,components=None):
         restarts = result._restart_info()
         if restarts is not None:
             result.fit_info['restarts'] = restarts
+        if result._deltas is not None:
+            result.fit_info['deltas'] = result.deltas
         header=hdus[0].header.copy()
         header.remove('NAXIS',ignore_missing=True)
         result.wcs=WCS(header) if 'CTYPE1' in header else None

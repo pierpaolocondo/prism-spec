@@ -7,7 +7,7 @@ from scipy.integrate import trapezoid
 from prism.modeling import Model
 from prism.modeling.fitting import TRF, SherpaLM, HAS_SHERPA
 from prism.experimental import LMFitter
-from prism.modeling.fitting import SeparableTRF
+from prism.modeling.fitting import VarPro
 
 
 @pytest.mark.parametrize('bounds',[(None,None),(.1,None),(None,8.),(.1,8.)])
@@ -49,7 +49,7 @@ def test_lm_mask_preserves_whole_profile_normalization():
     assert fitter.fit_info['ndata']==sum(valid)
 
 
-@pytest.mark.parametrize('engine',[LMFitter,SeparableTRF])
+@pytest.mark.parametrize('engine',[LMFitter,VarPro])
 def test_fixed_model_reports_actual_weighted_residual_without_optimization(engine):
     x=np.arange(4.)
     model=Model.from_astropy(Const1D(1.,fixed={'amplitude':True}))
@@ -61,7 +61,7 @@ def test_fixed_model_reports_actual_weighted_residual_without_optimization(engin
     assert fitter.fit_info['stat']==pytest.approx(3.)
     assert fitter.fit_info['cost']==pytest.approx(1.5)
     assert fitter.fit_info['ndata']==3 and fitter.fit_info['dof']==3
-    fitted = result.model if engine is SeparableTRF else result
+    fitted = result.model if engine is VarPro else result
     assert fitted.amplitude.value==1.
 
 
@@ -78,12 +78,12 @@ def test_lm_incomplete_fit_retains_finite_residual_diagnostics():
     assert fitter.fit_info['param_cov'] is None
 
 
-@pytest.mark.parametrize('engine',[TRF,LMFitter,SeparableTRF,
+@pytest.mark.parametrize('engine',[TRF,LMFitter,VarPro,
     pytest.param(SherpaLM,marks=pytest.mark.skipif(not HAS_SHERPA,reason='Sherpa unavailable'))])
 def test_least_squares_cost_and_stat_share_convention(engine):
     x=np.arange(5.);y=np.array([1.,2.,4.,2.,1.]);error=np.full(5,.3)
     fitter=engine();result=fitter(Const1D(.5),x,y,yerr=error)
-    prediction = result.predict(x) if isinstance(fitter, (TRF, SherpaLM, SeparableTRF)) else result(x)
+    prediction = result.predict(x) if isinstance(fitter, (TRF, SherpaLM, VarPro)) else result(x)
     expected=np.sum(((prediction-y)/error)**2)
     assert fitter.fit_info['success']
     assert fitter.fit_info['stat']==pytest.approx(expected)

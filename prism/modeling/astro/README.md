@@ -102,13 +102,13 @@ are masses formed, in data flux units over library units.
 ```python
 from prism.modeling import Response
 from prism.modeling.astro import SSPGrid, StellarPopulations, ssp
-from prism.modeling.fitting import Dataset, SeparableTRF, smoothness
+from prism.modeling.fitting import Dataset, VarPro, smoothness
 
 grid = SSPGrid.from_ppxf('spectra_emiles_9.0.npz').select(wave=(4500, 5900))
 model = ssp(grid, redshift=0.02, sigma=150.)
 fwhm_library = 1.02*np.interp(wave/1.02, grid.wave, grid.fwhm)     # observed frame
 lsf = Response.gaussian(wave, np.sqrt(fwhm_instrument**2 - fwhm_library**2))
-fitter = SeparableTRF(penalty=smoothness('ssp', delta='auto'))
+fitter = VarPro(penalty=smoothness('ssp', delta='auto'))
 result = fitter(model, Dataset(wave, flux, yerr=error, response=lsf))
 populations = StellarPopulations(grid, result.model['ssp'].weights, window=(5000, 5500))
 populations.mean('age', log=True)           # <log10(age/Gyr)>, mass weighted

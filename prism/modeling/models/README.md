@@ -51,7 +51,7 @@ f = norm I,   or   f = norm exp(-I) with transform='exp'
 The Jacobian is analytic inside each cell, one-sided at nodes. Parameters are
 bounded by their axes and never extrapolated; a single-node axis is a fixed
 parameter. Spectra are interpolated linearly in x and are zero outside the
-table. `norm` is a linear parameter, solved exactly by `SeparableTRF`; `norm=None`
+table. `norm` is a linear parameter, solved exactly by `VarPro`; `norm=None`
 gives a factor for `source * table`.
 
 ```python

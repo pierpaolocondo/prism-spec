@@ -5,7 +5,7 @@ import pytest
 
 from prism.modeling import Component
 from prism.modeling.astro import LOSVD
-from prism.modeling.fitting import SeparableTRF, TRF
+from prism.modeling.fitting import VarPro, TRF
 from prism.modeling.fitting.evaluation import _CompositeEvaluation
 from prism.modeling.models import BSpline, Templates
 
@@ -34,7 +34,7 @@ def _stellar_problem(noise=0.0, seed=0):
 
 def test_recovers_kinematics_and_non_negative_weights_from_a_distant_start():
     x, y, error, model, weights = _stellar_problem()
-    fitter = SeparableTRF()
+    fitter = VarPro()
     result = fitter(model, x, y, yerr=error)
     assert fitter.fit_info['n_linear'] == 6 and fitter.fit_info['n_nonlinear'] == 2
     assert fitter.fit_info['outer_jacobian'] == 'analytic'
@@ -50,7 +50,7 @@ def test_recovers_kinematics_and_non_negative_weights_from_a_distant_start():
 
 def test_reaches_the_trf_minimum_with_noise():
     x, y, error, model, _ = _stellar_problem(noise=0.01, seed=4)
-    separable = SeparableTRF()
+    separable = VarPro()
     result = separable(model, x, y, yerr=error)
     start = model.copy()
     start.parameters = result.model.parameters      # polish with plain TRF from the separable solution
@@ -67,11 +67,11 @@ def test_bilinear_product_needs_an_explicit_linear_block():
     knots = np.r_[[4800.]*3, np.linspace(4800., 5200., 4), [5200.]*3]
     product = BSpline(knots) * model
     with pytest.raises(ValueError, match='bilinear'):
-        SeparableTRF()(product, x, y, yerr=error)
+        VarPro()(product, x, y, yerr=error)
     # Solving the template weights leaves the spline coefficients non-linear; their
     # scale is degenerate with the weights, so fix one coefficient as convention.
     product.c0_0.fixed = True
-    fitter = SeparableTRF(linear_params=[f'w{k}_1' for k in range(6)])
+    fitter = VarPro(linear_params=[f'w{k}_1' for k in range(6)])
     result = fitter(product, x, y, yerr=error)
     assert fitter.fit_info['n_linear'] == 6
     assert result.params['offset_2'].value == pytest.approx(85., abs=1e-4)

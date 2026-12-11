@@ -240,6 +240,7 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
         # Clone every root together before configuring it, so a source/response
         # link remains intact. Each task will then copy its complete local graph.
         source, responses = copy.deepcopy((source, [data.response for data in datasets.values()]))
+        self._check_multifit_targets(labels)
         config = self._prepare_multifit_configuration(
             source, (len(labels),),
             initpars=self._named_multifit_controls(initpars, labels),
@@ -285,6 +286,16 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
             message=f'{succeeded}/{len(labels)} independent fits converged',
             result=results)
         return results
+
+    def _check_multifit_targets(self, targets):
+        """Validate per-target fitter options before any fit; nested fitters included.
+
+        targets is the spatial shape of array inputs or the tuple of Dataset
+        labels. Fitters with per-target options override this and call super().
+        """
+        inner = getattr(self, '_fitter', None)
+        if isinstance(inner, MultiFitMixin):
+            inner._check_multifit_targets(targets)
 
     def _set_multifit_target(self, target):
         """Give nested fitters the same stable independent-target identity."""
@@ -332,6 +343,8 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
         }
         for name in _MULTIFIT_STAT_KEYS:
             summary[name] = result.get_stat(name)
+        if result._deltas is not None:
+            summary['deltas'] = result.deltas
         restarts = result._restart_info()
         if restarts is not None:
             summary['restarts'] = restarts
@@ -348,6 +361,8 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
             entry[name] = self.fit_info.get(name, np.nan)
         if 'restarts' in self.fit_info:
             entry['restarts'] = self.fit_info['restarts']
+        if self.fit_info.get('deltas'):
+            entry['deltas'] = self.fit_info['deltas']
         return entry
 
     # ------------------------------------------------------------------
@@ -386,6 +401,7 @@ class MultiFitMixin(_MultiFitConfiguration, abc.ABC):
         mapped_mask    = np.moveaxis(np.asarray(mask, dtype=bool), resolved_axis, -1) if mask is not None else None
         spatial_shape  = y.shape[:-1]
 
+        self._check_multifit_targets(spatial_shape)
         config = self._prepare_multifit_configuration(
             model, spatial_shape,
             initpars=initpars, bounds=bounds, fixed=fixed, tied=tied,

@@ -8,7 +8,7 @@ def test_supported_import_does_not_load_experimental_solvers():
 import sys
 from prism.modeling import fitting
 assert 'prism.experimental' not in sys.modules
-assert hasattr(fitting, 'SeparableTRF')
+assert hasattr(fitting, 'VarPro')
 for name in ('LMFitter', 'TRFLSQFitter', 'SLSQPLSQFitter'):
     assert not hasattr(fitting, name), name
 from prism.psf import ChromaticPSF, aperture, optimal

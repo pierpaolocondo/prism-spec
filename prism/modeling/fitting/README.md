@@ -4,7 +4,7 @@ SciPy and Sherpa are the supported numerical fitting backends. Both use the same
 prepared parameter mapping, model evaluation, residuals and Jacobian.
 
 ```python
-from prism.modeling.fitting import TRF, SherpaLM, SeparableTRF
+from prism.modeling.fitting import TRF, SherpaLM, VarPro, Linear
 from prism.modeling.interop.astropy import TRFLSQFitter
 from prism.experimental import LMFitter
 ```
@@ -52,7 +52,7 @@ order, resolves links and uses the same residual weights.
 Adapters retain model copying, uncertainty-to-weight conventions, optimizer
 options, convergence diagnostics and covariance estimation. In particular,
 Sherpa's current conversion from statistical errors is preserved exactly.
-Input preparation is shared as described below. SeparableTRF uses the same
+Input preparation is shared as described below. VarPro uses the same
 prepared problem, described in "Separable least squares".
 
 SciPy budget controls use call options before constructor options, then the global
@@ -204,7 +204,7 @@ responsible for uncertainty estimates based on simulated observations.
 
 ## Separable least squares
 
-`SeparableTRF` applies variable projection (Golub & Pereyra 1973) to a model
+`VarPro` applies Variable Projection (Golub & Pereyra 1973; Kaufman 1975) to a model
 affine in a block of parameters p, f = f0(theta) + D(theta) p. For every trial
 of the other parameters theta, p minimizes the weighted residual exactly:
 
@@ -232,7 +232,16 @@ once per fit.
 - The covariance covers all free parameters, from the full Jacobian at the
   solution. Linear coefficients held at a bound, such as template weights at
   zero, are fixed there: zero variance, outside the inverse.
-- Single datasets and `multifit` are supported; joint separable fits are not yet.
+- Single fits, `multifit` (serial and spawned workers), `jointfit` and
+  `FittingWithRestarts` are supported. In a joint fit the weighted residuals of
+  all datasets form one linear system; a shared parameter is linear only if it
+  is linear in every model that uses it, and explicit `linear_params` and
+  restart perturbations use joint names such as `'a:flux_oiii5007'`. Penalties
+  resolve their component in the model that contains it.
+- With two components of the same lines, such as core and wing, the labels are
+  degenerate: restarts may return them swapped at equal chi2. Constrain their
+  order (for example link the wing offset to the core offset plus a negative
+  term) when the labels matter.
 
 On a synthetic MUSE-like spaxel (150 E-MILES templates, S/N 13 per pixel,
 Gaussian LOSVD) it recovers the noiseless kinematics exactly in 8 evaluations,
@@ -255,9 +264,9 @@ at the start values. With data and templates normalized to unit median, as
 pPXF recommends, this is regul = 1/delta.
 
 ```python
-from prism.modeling.fitting import SeparableTRF, smoothness
+from prism.modeling.fitting import VarPro, smoothness
 
-fitter = SeparableTRF(penalty=smoothness('ssp', delta=0.01))
+fitter = VarPro(penalty=smoothness('ssp', delta=0.01))
 result = fitter(model, dataset)
 fitter.fit_info['stat'], fitter.fit_info['penalty']   # chi2 and the added term
 ```
@@ -266,18 +275,49 @@ fitter.fit_info['stat'], fitter.fit_info['penalty']   # chi2 and the added term
 Gaussian prior on the weights. `delta='auto'` calibrates delta for each
 spectrum with the usual criterion: the smoothest weights whose chi2 exceeds the
 unpenalized chi2_0 by at most sqrt(2 N) chi2_0/N, with N fitted samples, found
-by bisection in log delta from the last accepted kinematics (about ten fits).
-`fit_info['deltas']` reports the values used in a single fit.
+by bisection in log delta. With `VarPro(calibration_fixed=True)`, the default,
+the bisection keeps the unpenalized non-linear parameters (the kinematics), so
+each trial is one linear solve on the same design; a final fit at the accepted
+delta lets them follow the penalty. That is about three fits in all, against
+ten with `calibration_fixed=False`, which refits everything at every trial; on
+synthetic MUSE spaxels both choose delta within 0.15 dex.
+`fit_info['deltas']` reports the values used in a single fit, and multifit
+keeps them per spectrum: `result.deltas[k]` is the map of the k-th penalty,
+saved with the result as the `DELTA` extension. A map with the spatial shape
+of the data, or a dictionary `{label: delta}` for named Datasets, sets one
+delta per spectrum, for example a map smoothed from an earlier `'auto'` run:
+
+```python
+first = VarPro(penalty=smoothness('ssp', delta='auto')).multifit(model, wave, cube, yerr=error)
+smooth = my_smoothing(first.deltas[0])              # any choice of the analysis
+final = VarPro(penalty=smoothness('ssp', delta=smooth)).multifit(model, wave, cube, yerr=error)
+```
+
+With a binmap each bin uses the delta of its first spectrum.
 A fixed delta suits spectra of similar quality only: chi2 grows with the
 signal-to-noise ratio, so the same delta smooths faint spectra far more than
 bright ones. Regularization changes the solution; it is needed for masses,
 mass-weighted ages and star formation histories, not for kinematics.
 
+### Linear problems
+
+`Linear` fits models linear in all free parameters (template weights, spline
+coefficients, line fluxes at fixed kinematics) in one step: the design matrix
+of the free parameters and one bounded linear solve, with penalties as in
+`VarPro`. Bounds are exact: NNLS for non-negative parameters, BVLS for other
+finite bounds, and coefficients at a bound stay there with zero variance; no
+coordinate transform is needed, and a non-linear one (p = exp q) would make the
+problem non-linear and distort the covariance. Linear transforms keep it
+linear: an ordering p2 >= p1 is the affine link p2 = p1 + d with d >= 0.
+`Linear` is `VarPro` without an outer problem, and raises if a free parameter
+is not linear; `VarPro` itself takes the same path when all free parameters
+are linear.
+
 ## Algorithm and diagnostic scope
 
 For ordinary squared loss, the numerical fitters report `stat = sum(residual**2)`
 and `cost = stat/2`. Sherpa's cost now follows this convention. LMFitter and
-SeparableTRF evaluate the actual weighted residual when no parameter is free,
+VarPro evaluate the actual weighted residual when no parameter is free,
 with zero optimizer calls. An incomplete LM fit retains its finite final
 statistic while reporting `success=False`; convergence and fit quality are
 separate information.

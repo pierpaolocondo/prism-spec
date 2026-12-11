@@ -8,6 +8,7 @@ from ..parameters import _Expression
 from .data import Dataset, _prepare_fit_data
 from .constraints import _check_fitted_bounds
 from .extension import _validate_spectral_inputs, _clear_fit_uncertainties
+from .evaluation import _CompositeEvaluation
 from .problem import _FitBlock
 from .utils import (_ParameterMap, _apply_tied_fast, _get_tied_info,
                     _analytic_jacobian_parameter_major, _reduce_tied_analytic_jacobian)
@@ -148,7 +149,23 @@ class _JointProblem:
                 _clear_fit_uncertainties(node)
                 node._evaluation_parent = self.model
 
+        # Concatenated views over the fitted samples, in block order, for solvers
+        # that work with the weighted model rather than the residual (VarPro).
+        # Unweighted blocks enter with unit weights, as in residual().
+        self.y = np.concatenate([block.y for _, block, _ in self.blocks])
+        self.weights = None if not self.weighted else np.concatenate([
+            np.ones(block.ndata) if block.weights is None else block.weights
+            for _, block, _ in self.blocks])
+        self.select = slice(None)
+        self.analytic = all(getattr(block.evaluation, 'analytic', None) is not False
+                            and callable(getattr(block.evaluation, 'fit_deriv', None))
+                            for _, block, _ in self.blocks)
         self.evaluation = self
+
+    def __call__(self, parameters):
+        """Model on the fitted samples of every block, concatenated."""
+        return np.concatenate([block.evaluation(parameters[indices])[block.select]
+                               for _, block, indices in self.blocks])
 
     def update(self, values):
         self.cache[self.parameters.free] = values
@@ -167,12 +184,20 @@ class _JointProblem:
             result[self.sections[label]] = residual
         return result
 
-    def fit_deriv(self, parameters):
-        """Scatter raw local derivatives into unique global parameter rows."""
+    def fit_deriv(self, parameters, rows=None):
+        """Scatter raw local derivatives into unique global parameter rows.
+
+        rows : array_like of bool, optional
+            Global parameters whose rows are needed; blocks that support it skip
+            the others, which are then zero.
+        """
         full = np.zeros((len(self.model.param_names), self.ndata))
         for label, block, indices in self.blocks:
-            local = _analytic_jacobian_parameter_major(
-                block.model, block.evaluation.fit_deriv(parameters[indices]))
+            if rows is not None and isinstance(block.evaluation, _CompositeEvaluation):
+                raw = block.evaluation.fit_deriv(parameters[indices], np.asarray(rows)[indices])
+            else:
+                raw = block.evaluation.fit_deriv(parameters[indices])
+            local = _analytic_jacobian_parameter_major(block.model, raw)
             full[indices, self.sections[label]] = local[:, block.select]
         return full
 

@@ -22,12 +22,13 @@ from scipy import linalg, optimize
 from ..composition import Model, _is_compound
 from .constraints import _box_bounds
 from .evaluation import _CompositeEvaluation
+from .joint import _JointProblem
 from .extension import _attach_covariance, _resolve_max_evaluations
 from .problem import _FitProblem
 from .scipyfit import ScipyFitter
 from .utils import _reduce_tied_analytic_jacobian
 
-__all__ = ['SeparableTRF']
+__all__ = ['VarPro', 'Linear']
 
 
 def _project_from_linear_span(design, jacobian):
@@ -87,8 +88,35 @@ def _nnls(design, target):
     return solution/norms
 
 
-def _linear_names(model, linear_params):
+def _joint_linear_names(problem):
+    """Graph names of the parameters linear in every source expression that uses them."""
+    graph = problem.model
+    names = {id(parameter): name for name, parameter in zip(graph.param_names, graph._parameters.values())}
+    linear, nonlinear = set(), set()
+    for source, _ in problem.associations.values():
+        declared = set(source.linear_params)
+        for local, parameter in source.params.items():
+            (linear if local in declared else nonlinear).add(id(parameter))
+    return tuple(name for key, name in names.items() if key in linear - nonlinear)
+
+
+def _joint_penalty(penalty, problem):
+    """Resolve a penalty in the source that holds its component, in graph names."""
+    graph = problem.model
+    names = {id(parameter): name for name, parameter in zip(graph.param_names, graph._parameters.values())}
+    for source, _ in problem.associations.values():
+        try:
+            local, matrix = penalty.resolve(source)
+        except (KeyError, IndexError, ValueError, AttributeError):
+            continue
+        return [names[id(source.params[name])] for name in local], matrix
+    raise ValueError(f'No joint-fit source contains the penalized component {penalty.component!r}.')
+
+
+def _linear_names(model, linear_params, problem=None):
     """Resolve the requested linear block to model parameter names."""
+    if isinstance(problem, _JointProblem) and linear_params in (None, 'auto'):
+        return _joint_linear_names(problem)
     if linear_params in (None, 'auto'):
         if isinstance(model, Model):
             return model.linear_params
@@ -112,7 +140,7 @@ class _Separation:
     arrays are weighted and restricted to the fitted samples.
     """
 
-    def __init__(self, problem, names, penalties=()):
+    def __init__(self, problem, names, penalties=(), target=None):
         self.problem = problem
         model, parameters = problem.model, problem.parameters
         free_names = [parameters.names[index] for index in parameters.free]
@@ -125,15 +153,17 @@ class _Separation:
         for _, section, _ in parameters.tied:
             self.tied[section] = True
         evaluation = problem.evaluation
-        self.rows = isinstance(evaluation, _CompositeEvaluation)
+        self.rows = isinstance(evaluation, (_CompositeEvaluation, _JointProblem))
         self.analytic = evaluation.analytic if self.rows else callable(getattr(model, 'fit_deriv', None))
         self.values = parameters.values.copy()      # current free vector, p included
         self._key = None
+        self._columns = None            # (theta key, W D, W f0) of the last design
 
         # Quadratic penalties on p: extra residual rows P p, with P in linear-block order.
         rows = []
         for penalty in penalties:
-            penalty_names, matrix = penalty.resolve(model)
+            penalty_names, matrix = (_joint_penalty(penalty, problem) if isinstance(problem, _JointProblem)
+                                     else penalty.resolve(model))
             block = np.zeros((matrix.shape[0], len(self.linear)))
             for column, name in zip(matrix.T, penalty_names):
                 position = free_names.index(name) if name in free_names else -1
@@ -142,7 +172,7 @@ class _Separation:
                 block[:, np.flatnonzero(self.linear == position)[0]] = column
             rows.append(block)
         self._penalties = rows                       # unscaled; see scale_penalties
-        self.requested = [penalty.delta for penalty in penalties]       # numbers or 'auto'
+        self.requested = [penalty.value(target) for penalty in penalties]   # numbers or 'auto'
         self.deltas = [None if delta == 'auto' else delta for delta in self.requested]
         self.penalty = np.empty((0, len(self.linear)))
 
@@ -194,12 +224,27 @@ class _Separation:
         step[self.linear] += 0.37*(np.abs(values[self.linear]) + 1.)
         predicted = model + design @ (step[self.linear] - values[self.linear])
         actual = self.model(step)
-        self.problem.update(values)
         scale = max(1., float(np.max(np.abs(actual))))
-        if np.max(np.abs(actual - predicted)) > 1e-8*scale:
-            raise ValueError(
-                'The model is not affine in the declared linear parameters under the current links. '
-                'Use affine links such as amp2 = 0.33*amp1, or declare fewer linear parameters.')
+        if np.max(np.abs(actual - predicted)) <= 1e-8*scale:
+            self.problem.update(values)
+            return
+        # Name the parameters whose own step breaks affinity, typically the
+        # source of a non-affine link such as amp2 = amp1**2.
+        names = self.problem.parameters.names
+        free = self.problem.parameters.free
+        culprits = []
+        for column, position in enumerate(self.linear):
+            single = values.copy()
+            single[position] = step[position]
+            change = self.model(single) - model - design[:, column]*(step[position] - values[position])
+            if np.max(np.abs(change)) > 1e-8*scale:
+                culprits.append(names[free[position]])
+        self.problem.update(values)
+        culprits = culprits or [names[free[position]] for position in self.linear]
+        raise ValueError(
+            f'The model is not affine in the linear parameters {culprits} under the current links. '
+            'Use affine links such as amp2 = 0.33*amp1, or solve them non-linearly by listing the '
+            f'others: VarPro(linear_params=[n for n in model.linear_params if n not in {set(culprits)!r}]).')
 
     def scale_penalties(self):
         """Express penalties in units of the typical weight, fixed at the start values.
@@ -236,7 +281,10 @@ class _Separation:
         if key != self._key:
             values = self.values.copy()
             values[self.nonlinear] = theta
-            _, design, offset = self.design(values)
+            # W D and W f0 depend on theta only: a new penalty at the same theta reuses them.
+            if self._columns is None or self._columns[0] != key:
+                self._columns = (key, *self.design(values)[1:])
+            _, design, offset = self._columns
             # Penalty rows extend the system: [W D; P] p ~ [W (y - f0); 0].
             design = np.vstack([design, self.penalty])
             target = np.r_[self.weighted(self.problem.y) - offset, np.zeros(len(self.penalty))]
@@ -255,14 +303,18 @@ class _Separation:
         return _project_from_linear_span(self._design[:, inside], derivative)
 
 
-class SeparableTRF(ScipyFitter):
-    """Trust Region Reflective fit with the linear parameters solved exactly.
+class VarPro(ScipyFitter):
+    """Variable Projection: least squares with the linear parameters solved exactly.
 
-    Variable projection: at each trial of the non-linear parameters theta, the
-    linear parameters p minimize the weighted residual by bounded linear least
-    squares; the outer TRF optimizer sees only theta. Fewer, better
-    conditioned outer parameters usually converge in fewer steps, and the
-    linear block cannot stall far from its optimum.
+    For a model affine in a block of parameters p, f = f0(theta) + D(theta) p,
+    each trial of the non-linear parameters theta solves p by bounded linear
+    least squares; a Trust Region Reflective optimizer sees only theta. Fewer,
+    better conditioned outer parameters usually converge in fewer steps, and
+    the linear block cannot stall far from its optimum (Golub & Pereyra 1973,
+    SIAM J. Numer. Anal. 10, 413; Jacobian approximation of Kaufman 1975, BIT
+    15, 49; review in Golub & Pereyra 2003, Inverse Problems 19, R1). When all
+    free parameters are linear there is no outer problem: one bounded linear
+    solve gives the exact solution, as with ``Linear``.
 
     Parameters
     ----------
@@ -278,6 +330,13 @@ class SeparableTRF(ScipyFitter):
         Gaussian prior.
     ftol, xtol, gtol : float, optional
         Outer ``least_squares`` tolerances, as in TRF. Default 1e-10.
+    calibration_fixed : bool, optional
+        Only for penalties with ``delta='auto'``. True (default) keeps the
+        non-linear parameters at their unpenalized values while delta is
+        searched, so each trial is one linear solve, then refits everything
+        at the chosen delta. False refits all parameters at every trial,
+        about four times slower; on synthetic MUSE spectra both choose delta
+        within 0.15 dex. Without automatic penalties it has no effect.
     covariance : bool, optional
         Estimate the covariance of all free parameters, linear included, from
         the full Jacobian at the solution. Linear parameters held at a bound by
@@ -296,24 +355,28 @@ class SeparableTRF(ScipyFitter):
     differences and the outer Jacobian is numerical. The outer analytic
     Jacobian is Kaufman's approximation, projected orthogonally to the
     columns of D whose coefficients are inside their bounds; it omits a term
-    proportional to the residual. Joint fits of several datasets are not
-    supported yet.
+    proportional to the residual. In ``jointfit`` the residuals of all
+    datasets form one problem; a shared parameter is linear only if it is
+    declared linear in every model that uses it, and explicit
+    ``linear_params`` use the joint names, such as ``'a:flux_oiii5007'``.
     """
 
-    def __init__(self, linear_params='auto', penalty=None, ftol=1e-10, xtol=1e-10, gtol=1e-10,
-                 covariance=True, verbose=False, **kwargs):
+    def __init__(self, linear_params='auto', penalty=None, calibration_fixed=True,
+                 ftol=1e-10, xtol=1e-10, gtol=1e-10, covariance=True, verbose=False, **kwargs):
         super().__init__(method='trf', covariance=covariance, verbose=verbose,
                          ftol=ftol, xtol=xtol, gtol=gtol, **kwargs)
         self.linear_params = linear_params
         self.penalty = penalty
+        self.calibration_fixed = bool(calibration_fixed)
 
     def _fit_problem(self, problem, *, statistic='chi2', weighted=False, max_nfev=None, **kwargs):
-        if not isinstance(problem, _FitProblem):
-            raise NotImplementedError('SeparableTRF fits one dataset; joint separable fits are not supported yet.')
+        if not isinstance(problem, (_FitProblem, _JointProblem)):
+            raise NotImplementedError('VarPro fits prepared single or joint least-squares problems.')
         model = problem.model
-        penalties = () if self.penalty is None else (
-            tuple(self.penalty) if isinstance(self.penalty, (list, tuple)) else (self.penalty,))
-        separation = _Separation(problem, _linear_names(model, self.linear_params), penalties)
+        penalties = self._penalties()
+        # In multifit the target selects this spectrum's delta from a map.
+        target = getattr(self, '_multifit_target', None)
+        separation = _Separation(problem, _linear_names(model, self.linear_params, problem), penalties, target)
         n_linear, n_nonlinear = len(separation.linear), len(separation.nonlinear)
 
         if max_nfev is not None:
@@ -323,7 +386,7 @@ class SeparableTRF(ScipyFitter):
         options = {key: value for key, value in options.items() if key not in ('inplace', 'max_nfev', 'yerr')}
         requested = options.pop('jac', 'auto')
         if requested not in ('auto', '2-point', '3-point'):
-            raise ValueError("SeparableTRF supports jac='auto', '2-point' or '3-point' for the outer problem.")
+            raise ValueError("VarPro supports jac='auto', '2-point' or '3-point' for the outer problem.")
 
         if n_linear + n_nonlinear == 0:
             residual = separation.weighted(problem.evaluation(problem.update(separation.values))[problem.select]
@@ -331,8 +394,9 @@ class SeparableTRF(ScipyFitter):
             return self._finish(problem, separation, residual, None, statistic, weighted,
                                 'none', 0, True, 'No free parameters', 0, 0.)
         if n_linear == 0:
-            raise ValueError('SeparableTRF found no free linear parameters; '
-                             'declare linear_params or use a non-linear fitter.')
+            raise ValueError('VarPro found no free linear parameters, so it would reduce to TRF: '
+                             'use TRF, or declare linear_params.')
+        self._check_blocks(separation)
         separation.check_affine()
         separation.scale_penalties()
         if n_nonlinear and requested == 'auto' and separation.analytic:
@@ -350,12 +414,12 @@ class SeparableTRF(ScipyFitter):
             try:
                 result = optimize.least_squares(separation.solve, theta, **options)
             except (LinAlgError, ValueError) as error:
-                raise RuntimeError(f'SeparableTRF failed: {error}') from error
+                raise RuntimeError(f'VarPro failed: {error}') from error
             return separation.solve(result.x), result
 
         theta = separation.values[separation.nonlinear]
         if 'auto' in separation.requested:
-            residual, result = self._calibrate(separation, optimize_theta, theta)
+            residual, result = self._calibrate(separation, optimize_theta, theta, self.calibration_fixed)
         else:
             residual, result = optimize_theta(theta)
         if result is None:
@@ -366,55 +430,96 @@ class SeparableTRF(ScipyFitter):
                             int(result.status), float(getattr(result, 'optimality', np.nan)))
 
     @staticmethod
-    def _calibrate(separation, optimize_theta, theta):
+    def _calibrate(separation, optimize_theta, theta, fixed_theta):
         """Choose automatic deltas: the smoothest fit within the chi2 tolerance.
 
         With chi2_0 from the unpenalized fit and N samples, accept
         chi2 <= chi2_0 (1 + sqrt(2 N)/N), the increase sqrt(2 N) of errors
         rescaled to chi2_0/N = 1. chi2 falls as delta grows, so a bisection in
-        log10(delta) over [-6, 3] finds the boundary to 0.05 dex; every trial
-        starts from the last accepted kinematics. A result at the strong end
-        means the data are consistent with weights in the null space of the
-        penalty, such as weights linear on the grid for order 2.
+        log10(delta) over [-6, 3] finds the boundary to 0.05 dex. A result at
+        the strong end means the data are consistent with weights in the null
+        space of the penalty, such as weights linear on the grid for order 2.
+
+        With fixed_theta the trials keep the unpenalized theta, so each is one
+        linear solve on the cached design, and one full fit at the accepted
+        delta lets theta follow the penalty. Otherwise every trial is a full
+        fit from the last accepted theta. On synthetic MUSE spaxels both give
+        the same delta within 0.15 dex and ages within 0.01 dex; the first is
+        about four times faster.
         """
-        fixed = list(separation.deltas)
+        given = list(separation.deltas)
         automatic = [k for k, delta in enumerate(separation.requested) if delta == 'auto']
 
-        def trial(log_delta, start):
-            deltas = list(fixed)
+        def trial(log_delta, start, refit=True):
+            """chi2, residual, optimizer result and free values at one delta."""
+            deltas = list(given)
             for k in automatic:
                 deltas[k] = None if log_delta is None else 10.**log_delta
             separation.set_deltas(deltas)
-            residual, result = optimize_theta(start)
+            residual, result = optimize_theta(start) if refit else (separation.solve(start), None)
             data = residual[:len(residual) - len(separation.penalty)]
             return float(data @ data), residual, result, separation.values.copy()
 
         chi2_0, *best = trial(None, theta)
+        theta_0 = best[2][separation.nonlinear]
         n = len(separation.problem.y)
         limit = chi2_0*(1 + np.sqrt(2*n)/n)
+        refit = not fixed_theta
+
         accepted, rejected = 3., -6.             # log10(delta): weak and strong ends
-        chi2, *found = trial(accepted, best[2][separation.nonlinear])
+        chi2, *found = trial(accepted, theta_0, refit)
         if chi2 > limit:
             raise RuntimeError('Automatic delta: even delta = 1e3 exceeds the chi2 tolerance.')
         best = found
         while accepted - rejected > 0.05:
             middle = 0.5*(accepted + rejected)
-            chi2, *found = trial(middle, best[2][separation.nonlinear])
+            start = best[2][separation.nonlinear] if refit else theta_0
+            chi2, *found = trial(middle, start, refit)
             if chi2 <= limit:
                 accepted, best = middle, found
             else:
                 rejected = middle
+        if fixed_theta:
+            _, *best = trial(accepted, theta_0)
 
         # Restore the accepted solution and its penalty rows.
         residual, result, values = best
-        trial_deltas = list(fixed)
+        deltas = list(given)
         for k in automatic:
-            trial_deltas[k] = 10.**accepted
-        separation.set_deltas(trial_deltas)
+            deltas[k] = 10.**accepted
+        separation.set_deltas(deltas)
         separation.values = values
         separation.solve(values[separation.nonlinear])
         separation.chi2_limit = limit
         return separation.residual, result
+
+    def _penalties(self):
+        """The requested penalties as a tuple."""
+        if self.penalty is None:
+            return ()
+        return tuple(self.penalty) if isinstance(self.penalty, (list, tuple)) else (self.penalty,)
+
+    def _check_multifit_targets(self, targets):
+        """Check delta maps against the spectra before any fit starts.
+
+        targets is the spatial shape of array inputs or the Dataset labels.
+        """
+        labelled = all(isinstance(target, str) for target in targets) and len(targets) > 0
+        for penalty in self._penalties():
+            delta = penalty.delta
+            if isinstance(delta, np.ndarray) and (labelled or delta.shape != tuple(targets)):
+                raise ValueError(f'The delta map has shape {delta.shape}; the spectra have '
+                                 + (f'labels {tuple(targets)}: pass a dictionary.' if labelled
+                                    else f'spatial shape {tuple(targets)}.'))
+            if isinstance(delta, dict):
+                missing = set(targets) - set(delta) if labelled else None
+                if not labelled or missing:
+                    raise ValueError('A delta dictionary needs one value per Dataset label'
+                                     + (f'; missing {sorted(missing)}.' if missing else '.'))
+        super()._check_multifit_targets(targets)
+
+    def _check_blocks(self, separation):
+        """Hook for fitters that accept only some parameter blocks."""
 
     def _finish(self, problem, separation, residual, result, statistic, weighted, label,
                 nfev, success, message, status, optimality):
@@ -475,3 +580,36 @@ class SeparableTRF(ScipyFitter):
         }
         problem.finish(values)
         return _attach_covariance(problem.model, covariance)
+
+
+class Linear(VarPro):
+    """Bounded linear least squares for models linear in all free parameters.
+
+    Solves min ||W (D p - y)|| exactly in one step, with D the design matrix
+    of the free parameters p (``Model.linear_params``: template weights,
+    spline coefficients, line fluxes, ...). Bounds are honoured exactly by
+    active-set solvers: NNLS for non-negative parameters, BVLS for other
+    finite bounds; without bounds the solution is the SVD least-squares one.
+    Parameters at a bound stay exactly there and get zero variance. It is
+    ``VarPro`` with no outer problem, and raises if a free parameter is not
+    linear.
+
+    Parameters
+    ----------
+    penalty : penalty or list of penalties, optional
+        Quadratic penalties such as ``smoothness(...)``, as in ``VarPro``;
+        ``delta='auto'`` is calibrated by linear solves only.
+    covariance : bool, optional
+        Estimate the covariance of the free parameters. Default True.
+    """
+
+    def __init__(self, penalty=None, covariance=True, verbose=False):
+        super().__init__(penalty=penalty, covariance=covariance, verbose=verbose)
+
+    def _check_blocks(self, separation):
+        if len(separation.nonlinear):
+            names = separation.problem.parameters.names
+            free = separation.problem.parameters.free
+            nonlinear = [names[free[position]] for position in separation.nonlinear]
+            raise ValueError(f'Linear needs all free parameters linear; {nonlinear} are not. '
+                             'Fix them, or use VarPro.')

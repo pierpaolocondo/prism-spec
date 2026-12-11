@@ -5,12 +5,12 @@ from astropy.modeling.models import Gaussian1D, Linear1D
 from prism.modeling import Model
 from prism.modeling.fitting import FitResult, TRF, SherpaLM, HAS_SHERPA
 from prism.experimental import LMFitter
-from prism.modeling.fitting import SeparableTRF
+from prism.modeling.fitting import VarPro
 from prism.modeling.interop.astropy import TRFLSQFitter, LinearLSQFitter
 from prism.modeling.fitting.extension import _attach_covariance
 from prism.modeling.fitting.multifit import MultiFitResult
 
-ENGINES = [TRF, LMFitter, SeparableTRF, TRFLSQFitter,
+ENGINES = [TRF, LMFitter, VarPro, TRFLSQFitter,
            pytest.param(SherpaLM, marks=pytest.mark.skipif(not HAS_SHERPA, reason='Sherpa unavailable'))]
 
 
@@ -31,7 +31,7 @@ def test_refit_replaces_estimates_and_preserves_input(engine):
     x = np.linspace(-3, 3, 101)
     model = seed(Gaussian1D(1., 0., .8, fixed={'mean': True, 'stddev': True}))
     options = {'calc_uncertainties': False} if engine is TRFLSQFitter else {'covariance': False}
-    if engine is SeparableTRF:
+    if engine is VarPro:
         options['linear_params'] = ['amplitude']
     fitter = engine(**options)
     fitted = fitter(model, x, 3*np.exp(-.5*(x/.8)**2), inplace=False)
@@ -92,7 +92,7 @@ def test_invalid_attachment_does_not_destroy_current_estimates():
 
 
 @pytest.mark.usefixtures('astropy_extensions')
-@pytest.mark.parametrize('engine', [LMFitter, SeparableTRF])
+@pytest.mark.parametrize('engine', [LMFitter, VarPro])
 def test_fixed_model_path_clears_prior_estimates(engine):
     model = seed(Gaussian1D(fixed={'amplitude': True, 'mean': True, 'stddev': True}))
     x = np.linspace(-3, 3, 21)

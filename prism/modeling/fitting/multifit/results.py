@@ -249,6 +249,7 @@ class MultiFitResult:
         self._parameter_metadata = parameter_metadata or {}
         self.fit_info = {}
         self._restart_history = None
+        self._deltas = None             # (n_spaxels, n_penalties): penalty strengths used
         self.wcs = None
         self.meta = {}
         self._comps = None
@@ -466,7 +467,20 @@ class MultiFitResult:
         restarts = self._restart_info(flat_index)
         if restarts is not None:
             info['restarts'] = restarts
+        if self._deltas is not None:
+            info['deltas'] = self._deltas[flat_index].tolist()
         return info
+
+    @property
+    def deltas(self):
+        """Penalty strengths used per spectrum, shape (n_penalties, *shape), or None.
+
+        deltas[k] is the map of the k-th penalty, NaN where a fit failed; it can
+        be passed back as ``smoothness(..., delta=deltas[k])``.
+        """
+        if self._deltas is None:
+            return None
+        return np.moveaxis(self._deltas.reshape(self.shape + (-1,)), -1, 0)
 
     def _restart_info(self, index=None):
         """Expose optional numerical restart records with target-local views."""
@@ -740,6 +754,12 @@ class MultiFitResult:
                 }
             for name, values in history.items():
                 self._restart_history[name][idx] = values
+
+        deltas = fit_info.get('deltas')
+        if deltas:
+            if self._deltas is None:
+                self._deltas = np.full((self.n_spaxels, len(deltas)), np.nan)
+            self._deltas[idx] = [np.nan if delta is None else delta for delta in deltas]
 
         self._success[idx]  = bool(fit_info.get('success', False))
         nfev = fit_info.get('nfev', np.nan)

@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 from scipy.interpolate import RegularGridInterpolator
 
-from prism.modeling.fitting import SeparableTRF, TRF
+from prism.modeling.fitting import VarPro, TRF
 from prism.modeling.io import load_model
 from prism.modeling.models import BSpline, Tabulated
 
@@ -85,7 +85,7 @@ def test_fits_recover_continuous_parameters():
     rng = np.random.default_rng(5)
     error = np.full(X.size, 1e-3)
     y = truth(X)
-    for fitter in (TRF(), SeparableTRF()):
+    for fitter in (TRF(), VarPro()):
         model = Tabulated(X, _table(), {'a': A, 'q': Q}, log=('q',))
         result = fitter(model, X, y, yerr=error)
         assert result.params['a'].value == pytest.approx(2.37, abs=1e-6)
@@ -94,7 +94,7 @@ def test_fits_recover_continuous_parameters():
     # With noise both fitters reach the same minimum.
     noisy = y + rng.normal(0., 0.05, X.size)
     fits_ = [fitter(Tabulated(X, _table(), {'a': A, 'q': Q}, log=('q',)), X, noisy,
-                    yerr=np.full(X.size, 0.05)) for fitter in (TRF(), SeparableTRF())]
+                    yerr=np.full(X.size, 0.05)) for fitter in (TRF(), VarPro())]
     for name in ('a', 'q', 'norm'):
         assert fits_[0].params[name].value == pytest.approx(fits_[1].params[name].value, rel=1e-5)
 

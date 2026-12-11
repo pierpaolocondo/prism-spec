@@ -7,7 +7,7 @@ from astropy import units as u
 from prism.modeling import Response
 from prism.modeling.astro import BalmerContinuum, GaussianLines, LineSet, LorentzianLines, VoigtLines, fe, nlr
 from prism.modeling.astro.lines.profiles import gaussian
-from prism.modeling.fitting import TRF, SeparableTRF
+from prism.modeling.fitting import TRF, VarPro
 from prism.modeling.io import load_model
 from prism.modeling.models import BSpline
 
@@ -87,7 +87,7 @@ def test_separable_fit_of_continuum_and_lines_matches_trf():
     assert len(start.linear_params) == 7           # 5 spline coefficients and 2 line fluxes
 
     reference = TRF()(model=start.copy(), x=x, y=y, yerr=yerr)
-    separable = SeparableTRF()(model=start.copy(), x=x, y=y, yerr=yerr)
+    separable = VarPro()(model=start.copy(), x=x, y=y, yerr=yerr)
     assert separable.fit_info['stat'] <= reference.fit_info['stat']*(1 + 1e-8)
     for name in ('offset_1', 'fwhm_1', 'offset_2', 'fwhm_2', 'flux_oiii5007_2'):
         assert_allclose(separable.params[name].value, reference.params[name].value, rtol=1e-4, atol=1e-3)
